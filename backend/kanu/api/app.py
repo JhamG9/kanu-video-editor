@@ -1,14 +1,15 @@
 """Aplicación FastAPI de Kanu: la API del editor y, mientras llega la nueva interfaz, la interfaz actual."""
+import re
 import subprocess
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from kanu import __version__, config
 from kanu.core import style
 
-from .routes import batches, clips, export, home, media, spots
+from .routes import batches, clips, export, home, media, spots, system
 from .routes import style as style_routes
 
 UI = config.ROOT / "apps" / "legacy-ui"
@@ -32,7 +33,7 @@ def create_app() -> FastAPI:
     async def failed(_: Request, e: Exception):
         return JSONResponse({"error": str(e)}, status_code=500)
 
-    for r in (clips, media, spots, export, batches, home, style_routes):
+    for r in (clips, media, spots, export, batches, home, system, style_routes):
         app.include_router(r.router)
 
     @app.get("/api/health", tags=["sistema"])
@@ -44,7 +45,12 @@ def create_app() -> FastAPI:
 
         @app.get("/", include_in_schema=False)
         def index():
-            return FileResponse(UI / "index.html", headers={"Cache-Control": "no-store"})
+            # la versión de app.js y style.css es la fecha del archivo: tras actualizar Kanu la ventana
+            # no se queda con la interfaz vieja guardada
+            html = (UI / "index.html").read_text()
+            for fn in ("app.js", "style.css"):
+                html = re.sub(rf"/static/{re.escape(fn)}\?v=\w+", f"/static/{fn}?v={int((UI / fn).stat().st_mtime)}", html)
+            return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
     style.load_lut()
     return app

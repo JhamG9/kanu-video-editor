@@ -14,7 +14,7 @@ DATA = Path(os.environ.get("KANU_DATA", ROOT)).expanduser()
 
 VIDEOS = DATA / "Videos"
 AJUSTES = DATA / "ajustes"
-CACHE = DATA / ".cache"
+DEFAULT_CACHE = DATA / ".cache"
 SUBIR = DATA / "videos subir"     # finales listos para subir a los bancos de stock
 FINAL_TAG = "_las_moyas"          # va al final del nombre de cada video final (clip_las_moyas.mp4)
 TANDAS = DATA / "tandas"          # una ficha .json por tanda: opciones y nota
@@ -32,6 +32,19 @@ def _bin(env, name, fallback):
 FFMPEG = _bin("KANU_FFMPEG", "ffmpeg", "/opt/homebrew/bin/ffmpeg")
 FFPROBE = _bin("KANU_FFPROBE", "ffprobe", "/opt/homebrew/bin/ffprobe")
 GYROFLOW = os.environ.get("KANU_GYROFLOW", "/Applications/Gyroflow.app/Contents/MacOS/gyroflow")
+
+def _prefs_early():
+    try:
+        return json.loads((DATA / "preferencias.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+# Carpeta de trabajo: temporales grandes (estabilizados, copias para el visor). Se puede llevar a un disco
+# externo para tandas grandes; si ese disco no está conectado se usa la de siempre (WORK_MISSING avisa).
+WORK_DIR = _prefs_early().get("work_dir")
+WORK_MISSING = bool(WORK_DIR) and not Path(WORK_DIR).expanduser().is_dir()
+CACHE = Path(WORK_DIR).expanduser() / "Kanu temporales" if WORK_DIR and not WORK_MISSING else DEFAULT_CACHE
 
 for d in (VIDEOS, AJUSTES, CACHE / "frames", CACHE / "luts", EXPORT):
     d.mkdir(parents=True, exist_ok=True)

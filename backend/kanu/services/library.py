@@ -82,7 +82,7 @@ SEGMENT_DEFAULT = {"enabled": True, "min": 12, "max": 14, "max_slow": 1.2}
 
 def default_settings():
     s = dict(grade.DEFAULTS)
-    s.update({"rotate": 0.0, "denoise": "off", "stabilize": "off", "stab_method": "auto", "trim_in": 0.0, "trim_out": None, "sections": [],
+    s.update({"rotate": 0.0, "denoise": "off", "stabilize": "off", "stab_method": "auto", "cut_stab": [], "sections_auto": False, "trim_in": 0.0, "trim_out": None, "sections": [],
               "segment": dict(SEGMENT_DEFAULT), "status": "pendiente", "status_before": None, "auto": None, "batch": None, "spots": []})
     return s
 
@@ -139,7 +139,7 @@ def auto(name, keep_status=False):
 
 
 def _auto(name, p, m, keep_status, step):
-    col, lvl, sigma, why, stats, stab_level = analysis.analyze(p, m, step)
+    col, lvl, sigma, why, stats = analysis.analyze(p, m, step)
     step("estilo")
     # tu estilo: si lo enseñaste, los colores salen de cómo editaste tus videos más parecidos
     try:
@@ -149,12 +149,20 @@ def _auto(name, p, m, keep_status, step):
     if st_pred:
         params, near = st_pred
         col.update(params)
-        why = [w for w in why if "vibración" in w or "superblancos" in w] + \
+        why = [w for w in why if "superblancos" in w] + \
               [f"tu estilo: como editaste {', '.join(n[-12:] for n in near[:3])}"]
     s = load(name)
     s.update(col)
     s["denoise"] = lvl
-    s["stabilize"] = stab_level
+    step("vibracion")
+    b = s.get("batch") or {}           # las reglas de corte de la tanda valen ANTES de cortar alrededor de los golpes
+    if b.get("sin_ralentizar"):
+        s["segment"]["max_slow"] = 1
+    if b.get("min") and b.get("max"):
+        s["segment"]["min"], s["segment"]["max"] = float(b["min"]), float(b["max"])
+    s, w_stab, st_stab = auto_motion(p, m, s)
+    why = list(why) + w_stab
+    stats.update(st_stab)
     step("horizonte")
     s, msg = straighten(name, s)
     if abs(s.get("rotate") or 0) >= 0.3:
@@ -166,6 +174,101 @@ def _auto(name, p, m, keep_status, step):
     return save(name, s)
 
 
+def auto_motion(p, m, s):
+    """Movimientos bruscos y estabilización por corte (parte de ✦ Auto).
+
+    Si hay golpes o tirones y no hiciste tramos a mano, se corta alrededor y se descartan:
+    para stock vale más un clip limpio que uno estabilizado a la fuerza. Después se mide la
+    vibración de cada corte y solo se estabiliza el que la necesita."""
+    why = []
+    ti = s["trim_in"] or 0.0
+    mo = analysis.motion(p, m, ti, s["trim_out"])
+    jerks = analysis.find_jerks(mo)
+    if jerks and (not s.get("sections") or s.get("sections_auto")):
+        secs = jerk_sections(m, s, jerks)
+        when = ", ".join(f"{a:.1f} s" for a, _ in jerks)
+        if secs:
+            s["sections"], s["sections_auto"] = secs, True
+            slowed = [x for x in secs if x[2] and len(x) > 3]
+            short = sum(1 for x in secs if not x[2]) > len(jerks)
+            why.append(f"movimiento brusco en {when} → quito esos segundos y sigo con el resto"
+                       + (f"; {len(slowed)} tramo{'s' if len(slowed) > 1 else ''} corto{'s' if len(slowed) > 1 else ''}"
+                          f" a cámara lenta {slowed[0][3]:g}× para llegar al mínimo" if slowed else "")
+                       + ("; descarto lo que queda demasiado corto" if short else ""))
+        else:
+            if s.get("sections_auto"):
+                s["sections"], s["sections_auto"] = [], False
+            why.append(f"movimiento brusco en {when}, pero cortando no queda ningún clip del largo mínimo → lo dejo entero")
+    elif not jerks and s.get("sections_auto"):
+        s["sections"], s["sections_auto"] = [], False
+    cuts = [(g["a"], g["b"]) for g in cut_plan(m, s)]
+    stab, per, w2, st = analysis.stab_plan(mo, cuts)
+    s["stabilize"] = stab      # el más alto que pide algún corte (es el que muestra el visor)
+    s["cut_stab"] = [{"a": c["a"], "b": c["b"], "level": c["level"]} for c in per] if per else []
+    st["jerks"] = jerks
+    return s, why + w2, st
+
+
+def jerk_sections(m, s, jerks):
+    """Tramos [inicio, fin, usar(, ralentizado máximo)] que dejan fuera los golpes.
+
+    Un tramo limpio se usa si alcanza para un clip de stock ralentizando lo permitido. Si no alcanza
+    pero el video es de 50/60p, se rescata a cámara lenta hasta 2× (60p mostrado a 30p: fotogramas
+    reales, sin inventar nada); ese tramo lleva el 2.0 como cuarto valor. None si ninguno alcanza."""
+    d = m["duration"]
+    sg = s["segment"]
+    on = sg.get("enabled", True)
+    slow = float(sg["max_slow"])
+    rescue = max(slow, RESCUE_SLOW) if on and slow > 1 and (m.get("fps") or 0) >= 49 else slow   # «sin ralentizar»: nunca
+    need = (float(sg["min"]) / slow - 0.05) if on else 3.0
+    need_rescue = (float(sg["min"]) / rescue - 0.05) if on else 3.0
+    edges, t = [], 0.0
+    for a, b in jerks:
+        if a > t:
+            edges.append([t, a, True])
+        edges.append([max(a, t), min(b, d), False])
+        t = min(b, d)
+    if t < d:
+        edges.append([t, d, True])
+    ti, to = s["trim_in"] or 0.0, min(s["trim_out"] or d, d)
+    for e in edges:
+        ln = min(e[1], to) - max(e[0], ti)
+        if e[2] and ln < need:
+            if rescue > slow and ln >= need_rescue:
+                e.append(rescue)          # se salva a cámara lenta
+            else:
+                e[2] = False
+    if not any(e[2] for e in edges):
+        return None
+    secs = []
+    for e in edges:   # tramos descartados seguidos se juntan
+        if secs and not e[2] and not secs[-1][2]:
+            secs[-1][1] = e[1]
+        else:
+            secs.append([round(e[0], 3), round(e[1], 3), *e[2:]])
+    return secs
+
+
+RESCUE_SLOW = 2.0   # cámara lenta máxima para salvar un tramo limpio entre golpes
+
+
+def cut_level(s, a, b):
+    """Estabilización de un corte: la que se le asignó (✦ Auto o a mano) o, si no, la del clip.
+    Con la del clip apagada no se estabiliza nada. Se busca por tiempo (el tramo que más se solapa),
+    así sigue valiendo aunque cambien los cortes un poco."""
+    lvl = s.get("stabilize", "off")
+    if lvl == "off" or not s.get("cut_stab"):
+        return lvl
+    best, ov = None, 0.0
+    for c in s["cut_stab"]:
+        o = min(b, c["b"]) - max(a, c["a"])
+        if o > ov:
+            best, ov = c, o
+    if best is None or ov < 0.5 * (b - a) or best.get("level") not in gyroflow.LEVELS:
+        return lvl
+    return best["level"]
+
+
 def cut_plan(m, s):
     """Clips que salen al exportar. Con tramos (cortador) cada tramo activo sale por separado y,
     si es largo, se divide en clips de stock con la misma regla de siempre."""
@@ -173,14 +276,18 @@ def cut_plan(m, s):
     ti, to = s["trim_in"] or 0.0, min(s["trim_out"] or d, d)
     secs = s.get("sections") or [[0.0, d, True]]
     out = []
-    for i, (a, b, on) in enumerate(secs):
+    for i, sec in enumerate(secs):
+        a, b, on = sec[:3]
         a, b = max(a, ti), min(b, to)
         if not on or b - a < 0.5:
             continue
-        p = seg.plan(d, m["fps_raw"], a, b, s["segment"])
+        sg = s["segment"]
+        if len(sec) > 3 and sec[3] and float(sg["max_slow"]) > 1:   # tramo rescatado entre golpes: más cámara lenta
+            sg = dict(sg, max_slow=max(float(sg["max_slow"]), float(sec[3])))
+        p = seg.plan(d, m["fps_raw"], a, b, sg)
         for x, y in p["segments"]:
             out.append({"a": x, "b": y, "speed": p["speed"], "fps_raw": p["fps_raw"], "section": i + 1,
-                        "len": round((y - x) * p["speed"], 2), "short": p["short"]})
+                        "len": round((y - x) * p["speed"], 2), "short": p["short"], "stab": cut_level(s, x, y)})
     return out
 
 
@@ -199,12 +306,12 @@ def clip_info(name):
     st.update(ready=used is not None or s["stabilize"] == "off", method_used=used,
               compare=used is not None and previews.compare_path(src).exists(), proxy_stab=previews.stab_proxy(name, s))
     dn = previews.denoised_proxy_ready(name, s)
-    return {"name": name, "meta": m, "settings": s, "src_id": src.stem + (f"|{dn.stem}" if dn else ""),
+    return {"name": name, "meta": m, "settings": s, "src_id": src.stem + (f"|{dn.stem}" if dn else "") + "".join(f"|{a:.1f}" for a, _ in previews.off_ranges(name, s)),
             "denoise_preview": bool(dn) if ff.DENOISE.get(s.get("denoise", "off")) else None,
             "segments": [[round(a, 3), round(b, 3)] for a, b in pl["segments"]],
             "plan": {"speed": pl["speed"], "fps_raw": pl["fps_raw"], "fps": round(seg._fps(pl["fps_raw"]), 3),
                      "clip_len": round(pl["clip_len"], 2), "short": pl["short"]},
-            "stab": st, "group": clip_group(name, s), "recorded": recorded(name), "cuts": [{k: g[k] for k in ("section", "len", "speed")} | {"fps": round(seg._fps(g["fps_raw"]), 3)}
+            "stab": st, "group": clip_group(name, s), "recorded": recorded(name), "cuts": [{k: g[k] for k in ("section", "len", "speed", "stab", "a", "b")} | {"fps": round(seg._fps(g["fps_raw"]), 3)}
                                  for g in segs]}
 
 

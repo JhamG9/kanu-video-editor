@@ -57,7 +57,7 @@ def stock(names, redo=False, dry=False):
     cleaned = set()
     while True:
         jobs = ex.list()
-        pend = [j for j in jobs if j["status"] in ("en cola", "procesando", "estabilizando")]
+        pend = [j for j in jobs if j["status"] in export.ACTIVE]
         # cada estabilizado ocupa ~2.5 GB: se borra en cuanto su clip termina (en tandas grandes llenaría el disco)
         for c in {j["clip"] for j in jobs} - {j["clip"] for j in pend} - cleaned:
             export.finish_clip(c)  # copia ligera estabilizada para el visor + borra el intermedio grande
@@ -90,7 +90,7 @@ def main(argv):
         ex.add(names, [preset])
         while True:
             jobs = ex.list()
-            pend = [j for j in jobs if j["status"] in ("en cola", "procesando", "estabilizando")]
+            pend = [j for j in jobs if j["status"] in export.ACTIVE]
             done = len(jobs) - len(pend)
             print(f"\r{done}/{len(jobs)} listos", end="", flush=True)
             if not pend:

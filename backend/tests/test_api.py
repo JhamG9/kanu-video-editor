@@ -44,3 +44,12 @@ def test_json_body_without_content_type():
     """La interfaz envía JSON sin cabecera Content-Type: la API debe aceptarlo igual."""
     r = client.post("/api/lut", content=b'{"contrast": 20}', headers={"content-type": "text/plain"})
     assert r.status_code == 200 and len(r.content) == 33 ** 3 * 3
+
+
+def test_un_video_danado_no_rompe_la_lista(tiny_video, data_dir):
+    (data_dir / "Videos" / "ROTO.mp4").write_bytes(b"\x00" * 1000)
+    try:
+        d = client.get("/api/clips").json()
+        assert "ROTO.mp4" in d["damaged"] and "ROTO.mp4" not in [c["name"] for c in d["clips"]]
+    finally:
+        (data_dir / "Videos" / "ROTO.mp4").unlink()

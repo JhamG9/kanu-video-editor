@@ -143,6 +143,28 @@ def proxy_video(src, meta, out, width=1920):
     return Path(out)
 
 
+def splice_proxy(stab, orig, off, meta, out):
+    """Une dos copias de reproducción del mismo clip: la estabilizada y, en los tramos `off`, la original.
+    Mismo tiempo cuadro a cuadro (la estabilización no cambia la duración)."""
+    d, t, parts = meta["duration"], 0.0, []
+    for a, b in sorted(off):
+        if a > t:
+            parts.append((0, t, a))
+        parts.append((1, a, b))
+        t = b
+    if t < d:
+        parts.append((0, t, d))
+    fc = "".join(f"[{i}:v]trim={a:.4f}:{b:.4f},setpts=PTS-STARTPTS[p{k}];" for k, (i, a, b) in enumerate(parts))
+    fc += "".join(f"[p{k}]" for k in range(len(parts))) + f"concat=n={len(parts)}:v=1:a=0[v]"
+    tmp = Path(out).with_name(Path(out).stem + ".parcial.mp4")
+    run([config.FFMPEG, "-v", "error", "-y", "-i", str(stab), "-i", str(orig), "-filter_complex", fc,
+         "-map", "[v]", "-map", "1:a:0?", "-c:v", "h264_videotoolbox", "-b:v", "16M", "-g", "15", "-r", meta["fps_raw"],
+         "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+         "-c:a", "copy", "-movflags", "+faststart", str(tmp)])
+    Path(tmp).replace(out)
+    return Path(out)
+
+
 def denoise_proxy(src_proxy, out, level):
     """Copia de reproducción con la reducción de ruido (sobre la copia ligera: rápido, para mirar)."""
     tmp = Path(out).with_name(Path(out).stem + ".parcial.mp4")

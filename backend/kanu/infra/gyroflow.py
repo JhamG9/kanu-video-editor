@@ -81,9 +81,13 @@ def out_path(cache, name, level, method, key=""):
     return _estab_dir(cache) / f"{Path(name).stem}_{method}_{level}_{h}.mov"
 
 
+def source_copy_path(src, cache):
+    return _estab_dir(cache) / f"{Path(src).stem}_fuente.mov"
+
+
 def _prores_source(src, cache):
     """Copia ProRes del original para el análisis de imagen (Gyroflow no decodifica H.264 4:2:2 10-bit por GPU)."""
-    out = _estab_dir(cache) / f"{Path(src).stem}_fuente.mov"
+    out = source_copy_path(src, cache)
     with _lock(str(out)):
         if not out.exists():
             tmp = out.with_name(out.stem + ".parcial.mov")

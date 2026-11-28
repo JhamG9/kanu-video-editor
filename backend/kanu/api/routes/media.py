@@ -16,6 +16,8 @@ def frame(clip: str, t: float = 0, w: int = 1920, orig: str = "0"):
     t = round(min(max(t, 0), m["duration"] - 0.05), 2)
     big = w > 400 and orig != "1"
     src, _ = previews.preview_source(clip) if big else (library.clip_path(clip), None)
+    if big and not previews.stab_at(clip, t):      # corte sin estabilizar: se ve del original
+        src = previews.base_source(clip)
     fm = m
     if big:                                         # con reducción de ruido: el fotograma sale de su copia
         dn = previews.denoised_proxy_ready(clip)
@@ -32,6 +34,8 @@ def frame(clip: str, t: float = 0, w: int = 1920, orig: str = "0"):
 @router.get("/crop")
 def crop(clip: str, t: float, cx: float, cy: float, dn: str = "off"):
     p, m = previews.preview_source(clip)[0], library.meta(clip)
+    if not previews.stab_at(clip, t):
+        p = previews.base_source(clip)
     return Response(ff.crop_png(p, t, cx, cy, m, dn), media_type="image/png")
 
 

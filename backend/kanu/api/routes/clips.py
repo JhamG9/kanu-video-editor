@@ -16,7 +16,13 @@ router = APIRouter(prefix="/api", tags=["clips"])
 
 @router.get("/clips")
 def list_clips():
-    return {"clips": [library.clip_info(n) for n in library.clips()],
+    ok, damaged = [], []
+    for n in library.clips():          # un archivo dañado no puede tumbar la lista entera
+        try:
+            ok.append(library.clip_info(n))
+        except Exception:  # noqa
+            damaged.append(n)
+    return {"clips": ok, "damaged": damaged,
             "presets": {k: v["label"] for k, v in ff.PRESETS.items()},
             "denoise": ff.DENOISE_LABEL, "stab_levels": gyroflow.LABELS,
             "stab_methods": gyroflow.METHODS, "stab_available": gyroflow.available()}

@@ -150,13 +150,38 @@ def denoised_proxy_ready(name, s=None):
 
 
 def _proxy_base(name, s, build=True):
-    """Copia de reproducción sin reducción de ruido: la estabilizada si existe, si no la del original."""
+    """Copia de reproducción sin reducción de ruido: la estabilizada si existe, si no la del original.
+    Con estabilización por corte, los cortes sin estabilizar se ven del original."""
     m = stab_proxy(name, s)
     if m:
-        return stab_proxy_path(name, m, s)
-    src, used = preview_source(name, s)
-    if used is not None:
-        return build_stab_proxy(name, s) if build else (stab_proxy_path(name, used, s) if stab_proxy_path(name, used, s).exists() else None)
+        stab = stab_proxy_path(name, m, s)
+    else:
+        src, used = preview_source(name, s)
+        if used is None:
+            return _orig_proxy(name, s, build)
+        stab = build_stab_proxy(name, s) if build else (stab_proxy_path(name, used, s) if stab_proxy_path(name, used, s).exists() else None)
+    ranges = off_ranges(name, s)
+    if not ranges or stab is None:
+        return stab
+    return _mixed_proxy(name, s, stab, ranges, build)
+
+
+def off_ranges(name, s):
+    """Tramos [(a, b)] que se ven SIN estabilizar porque su corte va apagado (vacío si no hay mezcla)."""
+    if s["stabilize"] == "off" or not s.get("cut_stab"):
+        return []
+    cuts = library.cut_plan(library.meta(name), s)
+    return [(c["a"], c["b"]) for c in cuts if c["stab"] == "off"]
+
+
+def stab_at(name, t, s=None):
+    """¿El instante t se ve estabilizado? (falso si cae en un corte apagado)."""
+    s = s or library.load(name)
+    return s["stabilize"] != "off" and not any(a <= t < b for a, b in off_ranges(name, s))
+
+
+def _orig_proxy(name, s, build=True):
+    src = base_source(name, s)
     h = hashlib.md5(f"{src.name}|{src.stat().st_size}|v1".encode()).hexdigest()[:8]
     out = config.CACHE / "proxy" / f"{src.stem}_{h}.mp4"
     if out.exists() or not build:
@@ -167,6 +192,21 @@ def _proxy_base(name, s, build=True):
     with lk:
         if not out.exists():
             ff.proxy_video(src, library.meta(name), out)
+    return out
+
+
+def _mixed_proxy(name, s, stab, ranges, build=True):
+    """Copia de reproducción que sigue a los cortes: estabilizada donde toca, original donde no."""
+    key = hashlib.md5(json.dumps([[round(a, 3), round(b, 3)] for a, b in ranges]).encode()).hexdigest()[:8]
+    out = stab.with_name(f"{stab.stem}_porcorte_{key}.mp4")
+    if out.exists() or not build:
+        return out if out.exists() else None
+    orig = _orig_proxy(name, s, build)
+    with _proxy_guard:
+        lk = _proxy_locks.setdefault(str(out), threading.Lock())
+    with lk:
+        if not out.exists():
+            ff.splice_proxy(stab, orig, ranges, library.meta(name), out)
     return out
 
 

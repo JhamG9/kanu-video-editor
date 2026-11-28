@@ -717,11 +717,37 @@ function clipBadge(c) {
 
 // ---------------------------------------------------------------- estabilización
 const METHOD_NAME = { giroscopio: "giroscopio de la cámara", imagen: "análisis de imagen" };
+// estabilización por corte: cada clip que sale puede llevar su nivel (✦ Auto mide cada corte por separado)
+const STAB_ORDER = ["off", "suave", "media", "fuerte"];
+function renderCutStab() {
+  const box = $("#cutStab"), cuts = S.info.cuts || [];
+  if (!S.stabAvailable || S.settings.stabilize === "off" || cuts.length < 2) { box.classList.add("hidden"); return; }
+  box.classList.remove("hidden");
+  const opts = (v) => STAB_ORDER.map((k) => `<option value="${k}" ${k === v ? "selected" : ""}>${S.stabLevels[k]}</option>`).join("");
+  box.innerHTML = `<b>Por corte</b>` + cuts.map((c, i) =>
+    `<div class="field"><span>Corte ${i + 1} <span class="hint">${c.len.toFixed(1)} s</span></span>`
+    + `<select data-i="${i}">${opts(c.stab)}</select></div>`).join("");
+  box.querySelectorAll("select").forEach((sel) => (sel.onchange = async () => {
+    const lv = cuts.map((c, i) => (i === Number(sel.dataset.i) ? sel.value : c.stab));
+    S.settings.cut_stab = cuts.map((c, i) => ({ a: c.a, b: c.b, level: lv[i] }));
+    // el nivel del clip es el más alto de los cortes: es el que se ve en el visor
+    S.settings.stabilize = lv.reduce((m, x) => (STAB_ORDER.indexOf(x) > STAB_ORDER.indexOf(m) ? x : m), "off");
+    if (S.settings.stabilize === "off") S.settings.cut_stab = [];
+    $("#stabLevel").value = S.settings.stabilize;
+    stopPlayer(); markManual(); await saveNow(); loadFrame();
+  }));
+}
 function renderStab() {
   const s = S.settings, st = S.info.stab || {}, info = $("#stabInfo"), btn = $("#btnStabPreview"), bar = $("#stabBar");
   btn.classList.add("hidden"); bar.classList.add("hidden");
+  renderCutStab();
   if (!S.stabAvailable) { info.textContent = "Gyroflow no está instalado."; return; }
-  if (s.stabilize === "off") { info.textContent = "Sin estabilizar."; return; }
+  if (s.stabilize === "off") {
+    const m = ((s.auto || {}).stats || {}).cuts;
+    info.textContent = m && m.length > 1 ? `Sin estabilizar: ✦ Auto midió los ${m.length} clips y ninguno vibra lo suficiente para necesitarla.`
+      : s.auto ? "Sin estabilizar: ✦ Auto midió el clip y no vibra lo suficiente para necesitarla." : "Sin estabilizar.";
+    return;
+  }
   if (st.running) {
     bar.classList.remove("hidden"); bar.firstElementChild.style.width = Math.round((st.progress || 0) * 100) + "%";
     info.textContent = `Procesando: ${st.stage || "…"} ${Math.round((st.progress || 0) * 100)}%`;
@@ -780,7 +806,7 @@ async function saveNow() {
 const P = { v: null, url: null, playing: false, loading: false, loop: true, muted: true, raf: 0 };
 const playRange = () => { const d = S.info.meta.duration; return [S.settings.trim_in || 0, Math.min(S.settings.trim_out || d, d)]; };
 const stabPlayable = () => { const st = S.info.stab || {}; return st.method_used || st.proxy_stab || null; };
-const proxyUrl = () => `/api/proxy?clip=${encodeURIComponent(S.cur)}&k=${S.settings.stabilize}_${stabPlayable() || "orig"}_${S.settings.denoise}_${S.info.denoise_preview ? 1 : 0}`;
+const proxyUrl = () => `/api/proxy?clip=${encodeURIComponent(S.cur)}&k=${S.settings.stabilize}_${stabPlayable() || "orig"}_${S.settings.denoise}_${S.info.denoise_preview ? 1 : 0}_${(S.info.cuts || []).map((c) => c.stab[0]).join("")}`;
 const waitEvent = (el, ok, bad = "error") => new Promise((res, rej) => {
   const a = () => { el.removeEventListener(bad, b); res(); }, b = () => { el.removeEventListener(ok, a); rej(new Error("no se pudo cargar el video")); };
   el.addEventListener(ok, a, { once: true }); el.addEventListener(bad, b, { once: true });
@@ -840,6 +866,16 @@ function tick() {
   const v = P.v, [a, b] = playRange();
   if (v.readyState >= 2) view.setVideo(v);
   S.t = v.currentTime; updateTime();
+  // se ve como sale: los tramos descartados se saltan y los ralentizados van a cámara lenta
+  const secs = S.settings.sections || [];
+  const off = secs.find(([x, y, on]) => !on && S.t >= x && S.t < y - 0.02);
+  if (off) {
+    const next = secs.find(([x, , on]) => on && x >= off[1] - 0.001 && x < b);
+    if (next) { v.currentTime = S.t = next[0]; } else { v.currentTime = S.t = b; }
+  }
+  const cut = (S.info.cuts || []).find((c) => S.t >= c.a && S.t < c.b);
+  const rate = cut && cut.speed > 1.001 ? 1 / cut.speed : 1;
+  if (Math.abs(v.playbackRate - rate) > 0.001) v.playbackRate = rate;
   if (S.t >= b - 0.02 || v.ended) {
     if (P.loop) { v.currentTime = a; if (v.paused) v.play(); }
     else { pause(); return; }
@@ -876,6 +912,15 @@ function updateTime() {
   $("#scrub").value = Math.round((S.t / S.info.meta.duration) * 1000);
 }
 
+// etiquetas de lo que se hizo en un clip o tramo: estabilización y cámara lenta
+function cutTags(cs) {
+  if (!cs.length) return "";
+  const lv = [...new Set(cs.map((c) => c.stab))], sp = Math.max(...cs.map((c) => c.speed));
+  const st = lv.length > 1 ? "Estab. por clip" : lv[0] === "off" ? "Sin estab." : `Estab. ${(S.stabLevels || {})[lv[0]] || lv[0]}`;
+  return `<span class="ctag${lv.length === 1 && lv[0] === "off" ? " dim" : ""}">${st}</span>`
+    + (sp > 1.001 ? `<span class="ctag slow">Lento ${+sp.toFixed(2)}×</span>` : "");
+}
+
 function renderTimeline() {
   const d = S.info.meta.duration, s = S.settings;
   const a = (s.trim_in || 0) / d, b = (s.trim_out || d) / d;
@@ -885,7 +930,10 @@ function renderTimeline() {
   S.info.segments.forEach(([x0, x1], i) => {
     if (i > 0) { const e = document.createElement("div"); e.className = "seg-mark"; e.style.left = (x0 / d) * 100 + "%"; m.appendChild(e); }
     const l = document.createElement("div"); l.className = "seg-label"; l.style.left = (x0 / d) * 100 + "%";
-    l.textContent = S.info.segments.length > 1 ? `#${i + 1}` : ""; m.appendChild(l);
+    const c = (S.info.cuts || [])[i];
+    if (S.info.segments.length > 1 || (c && (c.stab !== "off" || c.speed > 1.001)))
+      l.innerHTML = (S.info.segments.length > 1 ? `#${i + 1} ` : "") + (c && !(S.settings.sections || []).length ? cutTags([c]) : "");
+    m.appendChild(l);
   });
 }
 
@@ -901,8 +949,15 @@ function renderSections(marks) {
     const el = document.createElement("div");
     el.className = "sec" + (on ? "" : " off");
     el.style.left = (a / d) * 100 + "%"; el.style.width = `calc(${((b - a) / d) * 100}% - 2px)`;
-    el.textContent = on ? `${i + 1} · ${(b - a).toFixed(1)} s${n > 1 ? ` → ${n} clips` : ""}` : `${i + 1} · descartado`;
-    el.title = (on ? "Clic: descartar este tramo" : "Clic: usar este tramo") + " · Clic derecho: unir con el siguiente";
+    // largo con que SALE (ralentizado incluido), no el del original
+    const cs = (S.info.cuts || []).filter((c) => c.section === i + 1), sp = cs.length ? cs[0].speed : 1;
+    const outLen = cs.length ? cs.reduce((x, c) => x + c.len, 0) : b - a;
+    if (on) {
+      el.innerHTML = `<span class="sec-name">${i + 1} · ${outLen.toFixed(1)} s${n > 1 ? ` → ${n} clips` : ""}</span>`
+        + `<span class="sec-tags">${cutTags(cs)}</span>`;
+    } else el.textContent = `${i + 1} · descartado`;
+    el.title = (on && sp > 1.001 ? `Sale a cámara lenta ${+sp.toFixed(2)}× (${(b - a).toFixed(1)} s del original → ${outLen.toFixed(1)} s) · ` : "")
+      + (on ? "Clic: descartar este tramo" : "Clic: usar este tramo") + " · Clic derecho: unir con el siguiente";
     el.onclick = () => { secs[i][2] = !secs[i][2]; sectionsChanged(); };
     el.oncontextmenu = (e) => {
       e.preventDefault();
@@ -924,7 +979,7 @@ function cutAt(t) {
   S.settings.sections = secs; sectionsChanged();
   toast(`Corte en ${fmt(t)} · clic en un tramo para descartarlo`);
 }
-async function sectionsChanged() { markManual(); renderTimeline(); await saveNow(); renderSegInfo(); renderTimeline(); renderSummaries(); }
+async function sectionsChanged() { S.settings.sections_auto = false; markManual(); renderTimeline(); await saveNow(); renderSegInfo(); renderTimeline(); renderSummaries(); }
 
 function setMode(mode) {
   S.mode = mode;
@@ -980,7 +1035,7 @@ function updateExSummary() {
 async function pollJobs() {
   try {
     const jobs = await (await api("/api/jobs")).json();
-    const pending = jobs.filter((j) => ["en cola", "procesando", "estabilizando"].includes(j.status)).length;
+    const pending = jobs.filter((j) => ["en cola", "procesando", "estabilizando", "esperando espacio"].includes(j.status)).length;
     const b = $("#jobsBadge"); b.textContent = pending; b.classList.toggle("hidden", !pending);
     if (pending !== S.jobsPending) { S.jobsPending = pending; if (atHome()) renderHome(); }
     const list = $("#jobsList");
@@ -988,8 +1043,13 @@ async function pollJobs() {
     for (const j of jobs.slice().reverse()) {
       const pct = Math.round(j.progress * 100);
       const extra = j.status === "procesando" && j.eta != null ? ` · faltan ~${j.eta}s` : j.status === "listo" ? ` · ${j.seconds}s` : "";
-      list.insertAdjacentHTML("beforeend", `<div class="job ${j.status}"><div class="jt"><b>${j.out.split("/").pop()}</b>
-        <span class="hint">${j.label}</span><div class="spacer"></div><span>${j.status === "estabilizando" ? (j.stage || "estabilizando") : j.status} ${["procesando", "estabilizando"].includes(j.status) ? pct + "%" : ""}${extra}</span></div>
+      const what = j.status === "estabilizando" ? (j.stage || "estabilizando")
+        : j.status === "esperando espacio" ? `esperando espacio · ${j.stage || ""}`
+        : j.status === "pausado" ? "pausado (Kanu se cerró) · usa «Seguir» arriba"
+        : j.status === "en cola" && j.stage === "reintentando" ? "en cola · se reintenta (falló una vez)"
+        : j.status === "procesando" && j.stage ? j.stage : j.status;
+      list.insertAdjacentHTML("beforeend", `<div class="job ${j.status.split(" ")[0]}"><div class="jt"><b>${j.out.split("/").pop()}</b>
+        <span class="hint">${j.label}</span><div class="spacer"></div><span>${what} ${["procesando", "estabilizando"].includes(j.status) ? pct + "%" : ""}${extra}</span></div>
         <div class="bar"><div style="width:${pct}%"></div></div>${j.error ? `<pre>${j.error}</pre>` : ""}</div>`);
     }
   } catch (e) { /* servidor cerrado */ }
@@ -1011,7 +1071,14 @@ function bind() {
   for (const [k, v] of Object.entries(S.stabLevels)) $("#stabLevel").insertAdjacentHTML("beforeend", `<option value="${k}">${v}</option>`);
   for (const [k, v] of Object.entries(S.stabMethods)) $("#stabMethod").insertAdjacentHTML("beforeend", `<option value="${k}">${v}</option>`);
   const stabChanged = async () => {
-    S.settings.stabilize = $("#stabLevel").value; S.settings.stab_method = $("#stabMethod").value;
+    const lv = $("#stabLevel").value, cuts = S.info.cuts || [];
+    if (S.settings.stabilize !== lv) {
+      // con niveles por corte: los cortes sin estabilizar siguen así y los demás pasan al nivel nuevo
+      const mixed = cuts.length > 1 && cuts.some((c) => c.stab === "off") && cuts.some((c) => c.stab !== "off");
+      S.settings.cut_stab = lv !== "off" && mixed && S.settings.stabilize !== "off"
+        ? cuts.map((c) => ({ a: c.a, b: c.b, level: c.stab === "off" ? "off" : lv })) : [];
+    }
+    S.settings.stabilize = lv; S.settings.stab_method = $("#stabMethod").value;
     stopPlayer(); markManual(); await saveNow(); loadFrame();
   };
   $("#stabLevel").onchange = stabChanged;
@@ -1188,6 +1255,8 @@ function bind() {
   $("#batchPill").onclick = () => { showProgress(true); $("#batchModal").classList.remove("hidden"); };
   // si se recarga la página con una tanda en marcha, retomar el avance
   api("/api/batch").then((r) => r.json()).then((d) => { if (d.state.running) { BP.phase = "process"; watchBatch(); } }).catch(() => {});
+  $("#resumeGo").onclick = resumeWork; $("#resumeDrop").onclick = discardWork;
+  loadSystem();
   $("#batchGo").onclick = () => runBatch(true);
   const dz = $("#dropZone");
   dz.ondragover = (e) => { e.preventDefault(); dz.classList.add("over"); };
@@ -1279,6 +1348,21 @@ function renderBatchFiles() {
   const total = B.files.reduce((n, x) => n + x.file.size, 0);
   $("#batchSummary").textContent = B.files.length ? `${B.files.length} video${B.files.length > 1 ? "s" : ""} · ${fmtSize(total)}` : "";
   $("#batchGo").disabled = $("#batchUpload").disabled = B.busy || !B.files.length;
+  clearTimeout(B.spaceT); B.spaceT = setTimeout(checkBatchSpace, 250);
+}
+// ¿Cabe la tanda? Videos copiados + temporales en el pico + finales, frente al espacio libre
+async function checkBatchSpace() {
+  const box = $("#batchSpace");
+  if (!B.files.length || B.busy) { box.classList.add("hidden"); return; }
+  let d;
+  try { d = await (await api("/api/space", { method: "POST", body: JSON.stringify({ files: B.files.map((x) => x.file.size) }) })).json(); }
+  catch { box.classList.add("hidden"); return; }
+  const g = (n) => fmtSize(n);
+  box.classList.remove("hidden"); box.classList.toggle("bad", !d.ok);
+  box.innerHTML = `Espacio: <b>${g(d.free)} libres</b> · la tanda necesita ~${g(d.need)}`
+    + ` <span class="hint">(videos ${g(d.videos)} + temporales ~${g(d.peak)}${d.same_disk ? "" : " en la carpeta de trabajo"} + finales ~${g(d.finals)} + reserva ${g(d.margin)})</span>`
+    + (d.ok ? "" : `<br><span class="warn">No alcanza.</span> Libera espacio o elige en Ajustes una carpeta de trabajo en un disco externo.
+      Si sigues, Kanu procesa lo que pueda y espera cuando falte espacio.`);
 }
 function uploadOne(it) {
   return new Promise((res, rej) => {
@@ -1365,24 +1449,35 @@ async function runBatch(process) {
 function renderBatchState(st) {
   const el = $("#batchState");
   if (!st || !st.id) { el.textContent = ""; return; }
-  el.textContent = st.running ? `«${st.title}» en proceso` : st.stage === "error" ? `«${st.title}»: error` : `«${st.title}»: lista ✓`;
+  el.textContent = st.running ? `«${st.title}» en proceso` : st.interrupted ? `«${st.title}» quedó a medias (usa «Seguir» arriba)`
+    : st.stage === "error" ? `«${st.title}»: error` : `«${st.title}»: lista ✓`;
   if (!st.running && BP.phase !== "process") return;
   // corregir ≈ 25 % del tiempo, exportar el resto
   if (st.running && st.stage !== "exportando")
     setProgress({ title: "Corrigiendo color, ruido y enderezado…", stage: st.stage.replace("corrigiendo ", ""),
       detail: `${st.done + 1} de ${st.total}`, frac: 0.03 + 0.22 * (st.done / Math.max(1, st.total)) });
   else if (st.running)
-    setProgress({ title: "Estabilizando y exportando en 4K…", stage: `${st.done} de ${st.total} clips listos`,
-      detail: "Puedes seguir trabajando: el avance se ve arriba", frac: 0.25 + 0.75 * (st.done / Math.max(1, st.total)) });
+    setProgress({ title: st.waiting_space ? "Esperando espacio en disco…" : "Estabilizando y exportando en 4K…",
+      stage: `${st.done} de ${st.total} clips listos`,
+      detail: st.waiting_space ? `Se ${st.waiting_space.replace("faltan", "necesitan")}. Borra archivos o elige otra carpeta de trabajo en Ajustes.`
+        : SYS.battery && SYS.battery.on_battery ? "⚠ Con batería: conecta el cargador para que la Mac no se duerma"
+        : "Puedes seguir trabajando: el avance se ve arriba", frac: 0.25 + 0.75 * (st.done / Math.max(1, st.total)) });
   else if (st.stage === "error") setProgress({ title: "La tanda se detuvo", error: st.error || "Error desconocido" });
-  else setProgress({ title: "¡Tanda lista!", stage: `${st.total} clip${st.total > 1 ? "s" : ""} en «${folderName(S.exportDir) || "videos subir"}»`,
-      detail: st.errors ? `${st.errors} con error: revisa la Cola` : "Revísalos en la lista de la izquierda", frac: 1, done: true });
+  else {
+    const sm = st.summary || {}, bad = Object.keys(sm.fallidos || st.failed || {});
+    const n = sm.listos != null ? sm.listos : st.total;
+    setProgress({ title: "¡Tanda lista!", stage: `${n} clip${n === 1 ? "" : "s"} en «${folderName(S.exportDir) || "videos subir"}»`,
+      detail: (bad.length ? `No se pudieron procesar: ${bad.join(", ")}. ` : "")
+        + (st.errors ? `${st.errors} archivo${st.errors > 1 ? "s" : ""} con error: revisa la Cola` : bad.length ? "" : "Revísalos en la lista de la izquierda"),
+      frac: 1, done: true });
+  }
 }
 function watchBatch() {
   if (B.timer) return;
   const poll = async () => {
     let st;
     try { st = (await (await api("/api/batch")).json()).state; } catch { return; }
+    if (!(B.ticks = (B.ticks || 0) + 1) || B.ticks % 20 === 1) loadSystem();   // batería y espacio de vez en cuando
     renderBatchState(st);
     if (!st.running) {
       clearInterval(B.timer); B.timer = null; BP.phase = null;
@@ -1439,12 +1534,54 @@ function renderSummaries() {
   set("Ruido", S.denoiseLabels[s.denoise] || s.denoise);
   const n = S.info.segments.length;
   set("Cortes para stock", `${n} clip${n > 1 ? "s" : ""} de ${S.info.plan.clip_len.toFixed(1)} s`);
-  set("Estabilización", (S.stabLevels || {})[s.stabilize] || s.stabilize);
+  const cs = (S.info.cuts || []).map((c) => c.stab);
+  set("Estabilización", cs.length > 1 && new Set(cs).size > 1 && s.stabilize !== "off" ? "Por corte"
+    : (S.stabLevels || {})[s.stabilize] || s.stabilize);
 }
 
 // ---------------------------------------------------------------- carpeta de exportación
 const shortPath = (p) => (p || "").replace(/^\/Users\/[^/]+/, "~");
 const folderName = (p) => (p || "").replace(/\/+$/, "").split("/").pop() || p;
+// ---------------------------------------------------------------- retomar lo que quedó a medias
+const SYS = {};
+async function loadSystem() {
+  try { Object.assign(SYS, await (await api("/api/system")).json()); } catch { return; }
+  const bar = $("#resumeBar"), b = SYS.batch || {}, n = SYS.paused_jobs || 0;
+  const show = !!b.interrupted || n > 0;
+  bar.classList.toggle("hidden", !show);
+  if (show) $("#resumeTxt").innerHTML = "⏸ Quedó trabajo a medias"
+    + (b.interrupted ? `: tanda <b>«${esc(b.title)}»</b> (${b.done} de ${b.total} videos revisados)` : "")
+    + (n ? `${b.interrupted ? " ·" : ":"} ${n} ${n > 1 ? "exportaciones pausadas" : "exportación pausada"}` : "")
+    + `. <span class="hint">Lo terminado no se repite.</span>`;
+  if (SYS.work_missing && !SYS.warnedWork) {
+    SYS.warnedWork = true;
+    toast(`No encuentro la carpeta de trabajo (${SYS.work_missing}): ¿está conectado el disco? Uso la de siempre.`, 8000);
+  }
+}
+async function resumeWork() {
+  $("#resumeBar").classList.add("hidden");
+  const r = await (await api("/api/resume", { method: "POST" })).json();
+  if (r.batch) { BP.phase = "process"; watchBatch(); }
+  toast("Sigo donde quedó", 3000);
+  loadSystem();
+}
+async function discardWork() {
+  if (!confirm("¿Descartar lo que quedó a medias? Los finales ya terminados se quedan; lo pendiente se cancela.")) return;
+  await api("/api/resume/discard", { method: "POST" });
+  loadSystem();
+}
+
+// ---------------------------------------------------------------- carpeta de trabajo
+function renderWorkDir(d) {
+  if (!d || d.error) return;
+  const el = $("#setWorkDir");
+  el.innerHTML = `<span dir="ltr">${esc(shortPath(d.chosen || d.path))}</span>`; el.title = d.chosen || d.path;
+  $("#setWorkReset").classList.toggle("hidden", !d.chosen);
+  $("#setWorkNote").textContent = (d.restart ? "Reinicia Kanu para empezar a usarla. " : "")
+    + (d.missing ? "⚠ No está conectada: se usa la predeterminada. " : "") + `${fmtSize(d.free)} libres.`;
+}
+async function loadWorkDir() { renderWorkDir(await (await api("/api/work-dir")).json()); }
+
 function renderExportDir(d) {
   if (!d || d.error) return;
   S.exportDir = d.path;
@@ -1472,7 +1609,7 @@ async function chooseExportDir() {
 // ---------------------------------------------------------------- ajustes: mi estilo de color
 const ST = { timer: null };
 async function openSettings() {
-  loadExportDir();
+  loadExportDir(); loadWorkDir();
   renderStyle(await (await api("/api/style")).json());
   $("#settingsModal").classList.remove("hidden");
 }
@@ -1532,6 +1669,18 @@ function initSettings() {
   $("#btnSettings").onclick = openSettings;
   $("#setClose").onclick = () => $("#settingsModal").classList.add("hidden");
   $("#setExChoose").onclick = chooseExportDir;
+  $("#setWorkChoose").onclick = async () => {
+    const r = await api("/api/work-dir/choose", { method: "POST" });
+    const d = await r.json();
+    if (!r.ok) return toast(d.error || "No se pudo elegir la carpeta", 4000);
+    renderWorkDir(d);
+    if (!d.cancelled) toast("Carpeta de trabajo elegida: se usa al reiniciar Kanu", 4000);
+  };
+  $("#setWorkReset").onclick = async () => renderWorkDir(await (await api("/api/work-dir/reset", { method: "POST" })).json());
+  $("#setWorkFree").onclick = async () => {
+    const d = await (await api("/api/space/free", { method: "POST" })).json();
+    toast(`Liberados ${fmtSize(d.freed)} · ${fmtSize(d.free)} libres`, 4000); loadWorkDir();
+  };
   $("#setExOpen").onclick = () => api("/api/open-exports", { method: "POST" });
   $("#setExReset").onclick = async () => {
     renderExportDir(await (await api("/api/export-dir/reset", { method: "POST" })).json());
@@ -1559,6 +1708,8 @@ function initSettings() {
 async function reloadClips() {
   const d = await (await api("/api/clips")).json();
   S.clips = d.clips; S.presets = d.presets; S.denoiseLabels = d.denoise;
+  const bad = (d.damaged || []).join(", ");
+  if (bad && bad !== S.damagedShown) { S.damagedShown = bad; toast(`No se pueden abrir (archivo dañado o incompleto): ${bad}`, 8000); }
   S.stabLevels = d.stab_levels; S.stabMethods = d.stab_methods; S.stabAvailable = d.stab_available;
   renderClipList();
   if (atHome()) renderHome();

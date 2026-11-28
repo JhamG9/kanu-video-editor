@@ -2,6 +2,7 @@
 import json
 import threading
 import time
+from pathlib import Path
 
 
 from kanu import config
@@ -37,12 +38,25 @@ def apply_batch(s):
 
 
 class BatchRunner:
-    """Procesa una tanda completa (como `cli.py stock`) dentro del editor."""
+    """Procesa una tanda completa (como `cli.py stock`) dentro del editor.
+
+    El avance se guarda en la ficha de la tanda: si Kanu se cierra a medias, al abrir la tanda aparece
+    como «interrumpida» y resume() sigue sin repetir los clips ya corregidos ni los finales ya hechos.
+    Un clip que falla (archivo dañado…) se reintenta una vez y la tanda sigue con los demás."""
 
     def __init__(self, exporter):
         self.ex = exporter
-        self.state = {"running": False}
         self.lock = threading.Lock()
+        self.state = self._interrupted() or {"running": False}
+
+    def _interrupted(self):
+        for b in batches():
+            pr = b.get("progreso")
+            if pr and not pr.get("terminada"):
+                return {"running": False, "interrupted": True, "id": b["id"], "title": b["title"],
+                        "stage": pr.get("fase"), "done": len(pr.get("corregidos", [])) + len(pr.get("fallidos", {})),
+                        "total": len(b["clips"])}
+        return None
 
     def start(self, names, options, note, title, process=True):
         with self.lock:
@@ -51,37 +65,130 @@ class BatchRunner:
             info = register_batch(names, options, note, title)
             if not process:
                 return info
+            if self.state.get("interrupted"):          # una tanda nueva deja la anterior como estaba
+                self.state = {"running": False}
             self.state = {"running": True, "id": info["id"], "title": info["title"], "stage": "analizando",
                           "done": 0, "total": len(names)}
-        threading.Thread(target=self._run, args=(names, info), daemon=True).start()
+        threading.Thread(target=self._run, args=(names, info, None), daemon=True).start()
         return info
 
-    def _run(self, names, info):
+    def resume(self):
+        """Sigue la tanda interrumpida (y sus exportaciones pausadas)."""
+        with self.lock:
+            st = self.state
+            if st.get("running") or not st.get("interrupted"):
+                return False
+            info = batch_index(force=True).get(st["id"])
+            if not info:
+                self.state = {"running": False}
+                return False
+            self.state = {"running": True, "id": info["id"], "title": info["title"], "stage": "retomando",
+                          "done": st.get("done", 0), "total": len(info["clips"])}
+        threading.Thread(target=self._run, args=(info["clips"], info, info.get("progreso")), daemon=True).start()
+        return True
+
+    def discard(self):
+        """Deja la tanda interrumpida como está (cancela sus exportaciones pausadas)."""
+        with self.lock:
+            st = self.state
+            if not st.get("interrupted"):
+                return False
+            info = batch_index(force=True).get(st["id"]) or {}
+            ids = set((info.get("progreso") or {}).get("trabajos", []))
+            if ids:
+                self.ex.cancel_all(ids)
+            _save_progress(st["id"], terminada=True, cancelada=True)
+            self.state = {"running": False}
+            return True
+
+    def _run(self, names, info, prog):
+        from kanu.infra import awake
+        tid = info["id"]
+        prog = dict(prog or {})
+        done = set(prog.get("corregidos", []))
+        failed = dict(prog.get("fallidos", {}))
         st = self.state
+        awake.set_busy("batch", True)
         try:
+            _save_progress(tid, fase="corrigiendo", corregidos=sorted(done), fallidos=failed, terminada=False)
             for i, n in enumerate(names):
                 st.update(stage=f"corrigiendo {n}", done=i)
-                s = library.load(n)
-                if s["status"] not in ("manual", "aprobado"):
-                    library.auto(n)
-            st.update(stage="exportando", done=0)
-            ids = set(self.ex.add(names, ["4k_h264"], keep_audio=False, to_upload=True))
-            cleaned = set()
+                if n in done or n in failed:
+                    continue
+                err = None
+                for _ in range(2):              # un reintento: a veces falla una lectura y a la segunda va
+                    try:
+                        s = library.load(n)
+                        if s["status"] not in ("manual", "aprobado"):
+                            library.auto(n)
+                        err = None
+                        break
+                    except Exception as e:  # noqa
+                        err = _why(e)
+                if err:
+                    failed[n] = err
+                else:
+                    done.add(n)
+                _save_progress(tid, corregidos=sorted(done), fallidos=failed)
+            st.update(stage="exportando", done=0, failed=failed)
+            ids = set(prog.get("trabajos", []))
+            known = {j["id"] for j in self.ex.list()}
+            if ids & known:
+                self.ex.resume(ids)            # sigue con las exportaciones que quedaron pausadas
+            else:
+                ids = set()
+                for n in names:
+                    if n in failed:
+                        continue
+                    try:
+                        ids |= set(self.ex.add([n], ["4k_h264"], keep_audio=False, to_upload=True))
+                    except Exception as e:  # noqa
+                        failed[n] = _why(e)
+            _save_progress(tid, fase="exportando", trabajos=sorted(ids), fallidos=failed)
             while True:
                 jobs = [j for j in self.ex.list() if j["id"] in ids]
-                pend = [j for j in jobs if j["status"] in ("en cola", "procesando", "estabilizando")]
-                for c in {j["clip"] for j in jobs} - {j["clip"] for j in pend} - cleaned:
-                    export.finish_clip(c)
-                    cleaned.add(c)
-                st.update(done=len(jobs) - len(pend), total=len(jobs),
-                          errors=sum(j["status"] not in ("listo", "en cola", "procesando", "estabilizando") for j in jobs))
+                pend = [j for j in jobs if j["status"] in export.ACTIVE]
+                st.update(done=len(jobs) - len(pend), total=len(jobs), failed=failed,
+                          waiting_space=next((j["stage"] for j in pend if j["status"] == "esperando espacio"), None),
+                          errors=sum(j["status"] in ("error", "cancelado") for j in jobs))
                 if not pend:
                     break
                 time.sleep(2)
-            st.update(stage="listo")
+            bad = [{"clip": j["clip"], "out": Path(j["out"]).name, "error": (j.get("error") or j["status"])[-300:]}
+                   for j in jobs if j["status"] != "listo"]
+            resumen = {"listos": sum(j["status"] == "listo" for j in jobs), "archivos": len(jobs),
+                       "errores": bad, "fallidos": failed}
+            _save_progress(tid, fase="listo", terminada=True, resumen=resumen)
+            st.update(stage="listo", summary=resumen)
         except Exception as e:  # noqa
             st.update(stage="error", error=str(e)[-400:])
-        st["running"] = False
+            _save_progress(tid, fase="error", error=str(e)[-400:])
+        finally:
+            st["running"] = False
+            awake.set_busy("batch", False)
+
+
+def _why(e):
+    """Motivo legible de un fallo (un archivo dañado da un error larguísimo de ffprobe)."""
+    import subprocess
+    if isinstance(e, subprocess.CalledProcessError) or "ffprobe" in str(e) or "moov atom" in str(e):
+        return "el archivo está dañado o incompleto (no se puede leer el video)"
+    if isinstance(e, FileNotFoundError):
+        return "el archivo ya no está en Videos/"
+    return (str(e)[-300:] or type(e).__name__)
+
+
+def _save_progress(tid, **kw):
+    """Anota el avance de la tanda en su ficha (para retomarla si Kanu se cierra)."""
+    f = config.TANDAS / f"{tid}.json"
+    try:
+        d = json.loads(f.read_text())
+    except (OSError, ValueError):
+        return
+    d.setdefault("progreso", {}).update(kw)
+    tmp = f.with_name(f.name + ".tmp")
+    tmp.write_text(json.dumps(d, indent=2, ensure_ascii=False))
+    tmp.replace(f)
 
 
 def register_batch(names, options, note, title):
@@ -108,9 +215,9 @@ def register_batch(names, options, note, title):
 _bidx = {"mtime": None, "data": {}}
 
 
-def batch_index():
+def batch_index(force=False):
     m = config.TANDAS.stat().st_mtime if config.TANDAS.exists() else None
-    if m != _bidx["mtime"]:
+    if force or m != _bidx["mtime"]:
         _bidx.update(mtime=m, data={b["id"]: b for b in batches()})
     return _bidx["data"]
 
@@ -118,4 +225,10 @@ def batch_index():
 def batches():
     if not config.TANDAS.exists():
         return []
-    return sorted((json.loads(f.read_text()) for f in config.TANDAS.glob("*.json")), key=lambda b: b["id"], reverse=True)
+    out = []
+    for f in config.TANDAS.glob("*.json"):
+        try:
+            out.append(json.loads(f.read_text()))
+        except (OSError, ValueError):
+            pass
+    return sorted(out, key=lambda b: b["id"], reverse=True)

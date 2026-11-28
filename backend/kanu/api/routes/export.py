@@ -46,7 +46,7 @@ def cache():
 
 @router.post("/cache/clean")
 def cache_clean():
-    if any(j["status"] in ("procesando", "estabilizando") for j in exporter.list()):
+    if any(j["status"] in ("procesando", "estabilizando", "esperando espacio") for j in exporter.list()):
         return JSONResponse({"error": "Espera a que termine la exportación"}, status_code=409)
     return {"freed": library.clean_cache()}
 

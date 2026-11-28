@@ -21,6 +21,11 @@
     <button id="btnSettings" class="ghost icon" title="Ajustes: mi estilo de color"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </div>
 </header>
+<div id="resumeBar" class="resume-bar hidden">
+  <span id="resumeTxt"></span><div class="spacer"></div>
+  <button id="resumeGo" class="primary small">Seguir</button>
+  <button id="resumeDrop" class="ghost small">Descartar</button>
+</div>
 
 <!-- Inicio: lo primero que se ve al abrir Kanu -->
 <section id="home" class="home hidden" aria-label="Inicio">
@@ -222,6 +227,7 @@
     <div class="field"><span>Nivel</span><select id="stabLevel"></select></div>
     <div class="field"><span>Método</span><select id="stabMethod"></select></div>
     <div id="stabInfo" class="hint"></div>
+    <div id="cutStab" class="seg-info hidden"></div>
     <button id="btnStabPreview" class="ghost small hidden">▶ Comparar antes / después</button>
     <div id="stabBar" class="job-bar hidden"><div></div></div>
   </aside>
@@ -252,6 +258,7 @@
       <div class="hint">Se copian a Videos/ · los originales nunca se modifican</div>
     </label>
     <div id="batchList" class="batch-list"></div>
+    <div id="batchSpace" class="space-line hidden"></div>
 
     <div class="batch-grid">
       <div>
@@ -283,6 +290,20 @@
 <div id="settingsModal" class="modal hidden">
   <div class="modal-box settings-box">
     <div class="modal-foot top"><h2>Ajustes</h2><div class="spacer"></div><button id="setClose" class="ghost small">Cerrar</button></div>
+
+    <section class="set-sec">
+      <h3>Carpeta de trabajo</h3>
+      <p class="hint">Aquí van los temporales grandes de la estabilización (un clip de dron puede ocupar más de 10 GB
+        mientras se procesa; se borran solos al terminar). Para tandas grandes conviene un disco externo con
+        mucho espacio libre. Se aplica al reiniciar Kanu.</p>
+      <div class="set-exdir">
+        <div class="exdir-path" id="setWorkDir" title=""></div>
+        <button id="setWorkChoose" class="primary small">Cambiar…</button>
+        <button id="setWorkFree" class="ghost small">Liberar espacio</button>
+        <button id="setWorkReset" class="ghost small hidden">Usar la predeterminada</button>
+      </div>
+      <div id="setWorkNote" class="hint"></div>
+    </section>
 
     <section class="set-sec">
       <h3>Carpeta de exportación</h3>

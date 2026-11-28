@@ -1,4 +1,4 @@
-"""Análisis automático de un clip: color, ruido, vibración e inclinación."""
+"""Análisis automático de un clip: color, ruido, vibración, movimientos bruscos e inclinación."""
 import math
 
 import numpy as np
@@ -43,7 +43,8 @@ def noise_level(sigma):
 
 def analyze(path, meta, step=lambda name: None):
     """Corrección automática natural para stock: limpia, sin look cinematográfico.
-    step(nombre) avisa en qué etapa va, para mostrar el progreso."""
+    step(nombre) avisa en qué etapa va, para mostrar el progreso.
+    La vibración (estabilización y movimientos bruscos) va aparte: motion(), find_jerks(), stab_plan()."""
     step("luz")
     w, h = 480, 270
     frames = [ff._raw_rgb(path, meta["duration"] * f, w, h, meta) for f in (0.1, 0.3, 0.5, 0.7, 0.9)]
@@ -152,26 +153,28 @@ def analyze(path, meta, step=lambda name: None):
 
     step("ruido")
     sigma = estimate_noise(path, meta)
-    step("vibracion")
-    jit, sway = measure_jitter(path, meta)
-    # Para stock la toma debe parecer de trípode: a mano casi siempre hace falta Media o más
-    if jit < 0.2 and sway < 1.0:
-        stab = "off"
-    elif jit < 0.6 and sway < 3:
-        stab = "suave"
-    elif jit < 1.5 and sway < 9:
-        stab = "media"
-    else:
-        stab = "fuerte"
-    if stab != "off":
-        why.append(f"vibración {jit:.1f} px y vaivén {sway:.1f} px → estabilización {stab}")
     stats = {k: round(v, 3) for k, v in p.items()}
-    stats.update(clip_hi=round(clip_hi, 3), sat=round(sat, 3), noise=sigma, jitter=jit, sway=sway)
+    stats.update(clip_hi=round(clip_hi, 3), sat=round(sat, 3), noise=sigma)
     lvl = noise_level(sigma)
     if deep and s["shadows"] >= 30 and lvl in ("off", "suave"):
         lvl = "media"
         why.append("sombras abiertas → reduzco el ruido")
-    return s, lvl, sigma, why, stats, stab
+    return s, lvl, sigma, why, stats
+
+
+STAB_ORDER = ["off", "suave", "media", "fuerte"]
+
+
+def stab_level(jit, sway):
+    """Nivel de estabilización según la vibración medida.
+    Para stock la toma debe parecer de trípode: a mano casi siempre hace falta Media o más."""
+    if jit < 0.2 and sway < 1.0:
+        return "off"
+    if jit < 0.6 and sway < 3:
+        return "suave"
+    if jit < 1.5 and sway < 9:
+        return "media"
+    return "fuerte"
 
 
 def _phase_shift(a, b):
@@ -189,33 +192,6 @@ def _phase_shift(a, b):
 
     xs, ys = sub(x, r[y, :], w), sub(y, r[:, x], h)
     return (xs + w / 2) % w - w / 2, (ys + h / 2) % h - h / 2
-
-
-def measure_jitter(path, meta, seconds=30.0):
-    """Vibración media (píxeles en 4K): movimiento de cámara menos su versión suavizada.
-
-    Mide el clip entero (hasta 30 s): con solo unos segundos se subestima mucho el vaivén.
-    """
-    w, h = 480, 270
-    t0 = max(0, (meta["duration"] - seconds) / 2)
-    n = int(seconds * min(meta["fps"], 60))
-    raw = ff.run([config.FFMPEG, "-v", "error", "-ss", f"{t0:.2f}", "-i", str(path), "-frames:v", str(n),
-               "-vf", f"scale={w}:{h},format=gray", "-f", "rawvideo", "-"]).stdout
-    f = np.frombuffer(raw, np.uint8).reshape(-1, h, w).astype(np.float32)
-    if len(f) < 20:
-        return 0.0
-    win = np.outer(np.hanning(h), np.hanning(w)).astype(np.float32)
-    d = np.array([_phase_shift((f[i] - f[i].mean()) * win, (f[i + 1] - f[i + 1].mean()) * win)
-                  for i in range(len(f) - 1)])
-    traj = np.cumsum(d, 0)
-    k = 31
-    ker = np.ones(k) / k
-    sm = np.stack([np.convolve(np.pad(traj[:, j], (k // 2, k // 2), mode="edge"), ker, "valid") for j in range(2)], 1)
-    k2 = 121  # vaivén lento (0.5–2 s): es lo que más se nota como "tiembla" en tomas a mano
-    sm2 = np.stack([np.convolve(np.pad(sm[:, j], (k2 // 2, k2 // 2), mode="edge"), np.ones(k2) / k2, "valid")
-                    for j in range(2)], 1)
-    f = meta["width"] / w
-    return round(float(np.abs(traj - sm).mean() * f), 2), round(float(np.abs(sm - sm2).mean() * f), 2)
 
 
 def detect_tilt(path, meta, rng=8.0):
@@ -253,3 +229,105 @@ def detect_tilt(path, meta, rng=8.0):
     chance = 1.5 / (2 * rng)
     conf = float(np.clip((near / chance - 1) / 1.5, 0, 1))
     return round(float(-sol[0]), 1), round(conf, 2), int(len(d0))
+
+
+# ---------------------------------------------------------------- movimiento de cámara
+def motion(path, meta, t0=0.0, t1=None):
+    """Movimiento de cámara cuadro a cuadro entre t0 y t1 (desplazamiento en píxeles de 480 px de ancho).
+    Devuelve {"d": [[dx, dy]…], "t0", "fps", "scale"}; scale pasa a píxeles del original."""
+    w, h = 480, 270
+    t1 = min(t1 or meta["duration"], meta["duration"])
+    raw = ff.run([config.FFMPEG, "-v", "error", "-ss", f"{t0:.3f}", "-i", str(path), "-t", f"{t1 - t0:.3f}",
+                  "-vf", f"scale={w}:{h},format=gray", "-f", "rawvideo", "-"]).stdout
+    f = np.frombuffer(raw, np.uint8).reshape(-1, h, w).astype(np.float32)
+    win = np.outer(np.hanning(h), np.hanning(w)).astype(np.float32)
+    d = np.array([_phase_shift((f[i] - f[i].mean()) * win, (f[i + 1] - f[i + 1].mean()) * win)
+                  for i in range(len(f) - 1)]).reshape(-1, 2)
+    return {"d": d, "t0": t0, "fps": meta["fps"], "scale": meta["width"] / w}
+
+
+def _jitter(d, scale):
+    """Vibración y vaivén de un tramo (píxeles en 4K): movimiento de cámara menos su versión suavizada."""
+    if len(d) < 20:
+        return 0.0, 0.0
+    traj = np.cumsum(d, 0)
+    k = 31
+    sm = np.stack([np.convolve(np.pad(traj[:, j], (k // 2, k // 2), mode="edge"), np.ones(k) / k, "valid")
+                   for j in range(2)], 1)
+    k2 = 121
+    sm2 = np.stack([np.convolve(np.pad(sm[:, j], (k2 // 2, k2 // 2), mode="edge"), np.ones(k2) / k2, "valid")
+                    for j in range(2)], 1)
+    return round(float(np.abs(traj - sm).mean() * scale), 2), round(float(np.abs(sm - sm2).mean() * scale), 2)
+
+
+def _slice(mo, a, b):
+    i, j = int(round((a - mo["t0"]) * mo["fps"])), int(round((b - mo["t0"]) * mo["fps"]))
+    return mo["d"][max(i, 0):max(j, 0)]
+
+
+JERK_FLOOR = 0.9   # px/cuadro² en 4K: por debajo nunca es un golpe (un paneo suave da ~0.1–0.3)
+JERK_REL = 4.0     # o veces el movimiento normal del clip (a mano la vibración normal es más alta)
+
+
+def find_jerks(mo, pad=0.35, join=1.0):
+    """Movimientos bruscos (golpes, tirones, frenadas del dron): tramos [(a, b)] en segundos del original.
+
+    Se mira el cambio de velocidad de la cámara (aceleración), no la velocidad: un paneo
+    o un travelling suave no cuenta, un tirón sí. El umbral es relativo al propio clip, así la
+    vibración normal de una toma a mano no se confunde con un golpe."""
+    d, fps = mo["d"], mo["fps"]
+    if len(d) < 30:
+        return []
+    acc = np.hypot(*np.diff(d, axis=0).T) * mo["scale"]
+    k = max(3, int(fps / 10))
+    am = np.convolve(acc, np.ones(k) / k, "same")
+    thr = max(JERK_FLOOR, JERK_REL * float(np.median(am)))
+    hot = am > thr
+    if not hot.any():
+        return []
+    calm = am < thr / 2               # el tramo malo se extiende mientras siga agitado
+    out, i, n = [], 0, len(am)
+    while i < n:
+        if not hot[i]:
+            i += 1
+            continue
+        a = i
+        while a > 0 and not calm[a - 1]:
+            a -= 1
+        b = i
+        while b < n - 1 and (hot[b + 1] or not calm[b + 1]):
+            b += 1
+        ta = max(mo["t0"], mo["t0"] + a / fps - pad)
+        tb = mo["t0"] + (b + 2) / fps + pad
+        if out and ta - out[-1][1] < join:
+            out[-1] = (out[-1][0], tb)
+        else:
+            out.append((ta, tb))
+        i = b + 1
+    end = mo["t0"] + len(d) / fps
+    return [(round(a, 2), round(min(b, end), 2)) for a, b in out]
+
+
+def stab_plan(mo, cuts):
+    """Estabilización por corte. Devuelve (nivel del clip, [por corte] o None, explicación, cifras)."""
+    why = []
+    if len(cuts) > 1:
+        per = []
+        for a, b in cuts:
+            j, sw = _jitter(_slice(mo, a, b), mo["scale"])
+            per.append({"a": round(a, 3), "b": round(b, 3), "level": stab_level(j, sw), "jitter": j, "sway": sw})
+        stab = max((c["level"] for c in per), key=STAB_ORDER.index)
+        lv = [c["level"] for c in per]
+        if len(set(lv)) == 1:
+            if stab != "off":
+                why.append(f"vibración en los {len(per)} cortes → estabilización {stab} en todos")
+        else:
+            why.append("estabilización por corte: " + ", ".join(
+                f"{i + 1} {'sin estabilizar' if c['level'] == 'off' else c['level']}" for i, c in enumerate(per)))
+        return stab, per, why, {"cuts": per}
+    a, b = cuts[0] if cuts else (mo["t0"], mo["t0"] + len(mo["d"]) / mo["fps"])
+    jit, sway = _jitter(_slice(mo, a, b), mo["scale"])
+    stab = stab_level(jit, sway)
+    if stab != "off":
+        why.append(f"vibración {jit:.1f} px y vaivén {sway:.1f} px → estabilización {stab}")
+    return stab, None, why, {"jitter": jit, "sway": sway}
