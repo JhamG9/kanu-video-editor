@@ -111,6 +111,8 @@ class BatchRunner:
         awake.set_busy("batch", True)
         try:
             _save_progress(tid, fase="corrigiendo", corregidos=sorted(done), fallidos=failed, terminada=False)
+            for n in names:
+                library._in_batch[n] = True
             for i, n in enumerate(names):
                 st.update(stage=f"corrigiendo {n}", done=i)
                 if n in done or n in failed:
@@ -130,7 +132,25 @@ class BatchRunner:
                 else:
                     done.add(n)
                 _save_progress(tid, corregidos=sorted(done), fallidos=failed)
-            st.update(stage="exportando", done=0, failed=failed)
+            for n in names:
+                library._in_batch.pop(n, None)
+            st.update(stage="buscando repetidos")
+            ok = [n for n in names if n not in failed]
+            try:
+                library.update_repeats(ok)
+            except Exception:  # noqa
+                pass
+            skipped = {}
+            for n in ok:          # 🔴 «no se vende»: no se exporta (si lo cambias a mano, sí)
+                try:
+                    s = library.load(n)
+                except Exception:  # noqa
+                    continue
+                if library.review_level(s) == "descartar":
+                    skipped[n] = "; ".join(w["title"] for w in (s["review"] or {}).get("why", [])
+                                           if w["level"] == "descartar")
+            _save_progress(tid, no_se_venden=skipped)
+            st.update(stage="exportando", done=0, failed=failed, skipped=skipped)
             ids = set(prog.get("trabajos", []))
             known = {j["id"] for j in self.ex.list()}
             if ids & known:
@@ -138,7 +158,7 @@ class BatchRunner:
             else:
                 ids = set()
                 for n in names:
-                    if n in failed:
+                    if n in failed or n in skipped:
                         continue
                     try:
                         ids |= set(self.ex.add([n], ["4k_h264"], keep_audio=False, to_upload=True))
@@ -156,8 +176,15 @@ class BatchRunner:
                 time.sleep(2)
             bad = [{"clip": j["clip"], "out": Path(j["out"]).name, "error": (j.get("error") or j["status"])[-300:]}
                    for j in jobs if j["status"] != "listo"]
+            marks = {}
+            for n in names:
+                try:
+                    marks[n] = library.review_level(library.load(n))
+                except Exception:  # noqa
+                    pass
             resumen = {"listos": sum(j["status"] == "listo" for j in jobs), "archivos": len(jobs),
-                       "errores": bad, "fallidos": failed}
+                       "errores": bad, "fallidos": failed, "no_se_venden": skipped,
+                       "marcas": {k: sum(v == k for v in marks.values()) for k in ("bien", "revisar", "repetido", "descartar")}}
             _save_progress(tid, fase="listo", terminada=True, resumen=resumen)
             st.update(stage="listo", summary=resumen)
         except Exception as e:  # noqa

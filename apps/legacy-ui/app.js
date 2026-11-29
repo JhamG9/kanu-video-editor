@@ -269,15 +269,97 @@ function addClipCard(el, c) {
     <div class="meta"><div class="nm">${c.name.replace(/\.[^.]+$/, "")}</div>
       <div class="sub">${fmt(c.meta.duration)} · ${clipBadge(c)}</div>
       <div class="sub"><span class="status st-${st}">${st}</span></div>
+      ${reviewOf(c.settings) ? `<div class="sub rv-row">${reviewChip(c.settings, true)}</div>` : ""}
       ${extra ? `<div class="sub dim">${extra}</div>` : ""}</div>`;
-  d.title = c.name;
   d.onclick = () => selectClip(c.name);
   el.appendChild(d);
+}
+
+// ---------------------------------------------------------------- revisión para stock (🟢 🟡 🔵 🔴)
+const RV_LABEL = { bien: "Bien", revisar: "Revisar", repetido: "Repetido", descartar: "No se vende" };
+const RV_SHORT = { "Posible desenfoque": "foco", Desenfocado: "desenfocado", Quemado: "quemado", "Mucho blanco": "mucho blanco",
+  "Muy oscuro": "oscuro", "Oscuro y con ruido": "oscuro", "Estabilización fuerte": "estab. fuerte", "Golpes sin cortar": "golpes" };
+const clipShort = (n) => (n || "").replace(/\.[^.]+$/, "");
+// número corto de un clip para etiquetas: C0259 → 0259; DJI_20260816154636_0365_D → 0365
+const clipNum = (n) => { const b = clipShort(n), m = b.match(/_(\d{3,5})_[A-Z]$/) || b.match(/(\d{3,5})$/); return m ? m[1] : b.slice(-6); };
+function reviewOf(s) {
+  const r = s && s.review;
+  if (!r || (!r.level && !r.manual)) return null;
+  return { r, lv: r.manual || r.level };
+}
+// Texto del detalle (lo que se ve al pasar el mouse)
+function reviewTip(s) {
+  const o = reviewOf(s); if (!o) return "";
+  const { r, lv } = o, why = r.why || [];
+  let h = `<h4 class="lv-${lv}">● ${RV_LABEL[lv]}${r.manual ? " · marcado a mano" : ""}</h4>`;
+  const items = why.map((w) => `<li><b class="lv-${w.level}">${esc(w.title)}</b> — ${esc(w.detail)}</li>`);
+  if (r.repeat) {
+    const rp = r.repeat;
+    items.push(`<li><b class="lv-repetido">Casi igual a ${esc(clipShort(rp.of))}</b> — misma vista${rp.minutes != null ? `, grabado con ${rp.minutes} min de diferencia` : ""}.`
+      + ` Se queda ${esc(clipShort(rp.of))} porque se ve mejor (más nítido o con menos estabilización).`
+      + (rp.others && rp.others.length ? ` También se parece a ${rp.others.map(clipShort).map(esc).join(", ")}.` : "")
+      + ` Los bancos de stock suelen rechazar tomas casi iguales.</li>`);
+  }
+  h += items.length ? `<ul>${items.join("")}</ul>` : `<div>Foco, luz y movimiento en orden.</div>`;
+  if (lv === "descartar") h += `<div class="dim">No se exporta al procesar una tanda. Si te sirve, cambia la marca a mano.</div>`;
+  if (r.manual && r.manual !== r.level) h += `<div class="dim">Kanu lo había marcado como «${RV_LABEL[r.level] || "Bien"}».</div>`;
+  return h;
+}
+function reviewChip(s, short = false) {
+  const o = reviewOf(s); if (!o) return "";
+  const { r, lv } = o;
+  const first = (r.why || []).find((w) => w.level === lv);
+  const extra = short ? "" : lv === "repetido" && r.repeat ? ` de ${clipNum(r.repeat.of)}` : first ? ` · ${RV_SHORT[first.title] || ""}` : "";
+  const tipAttr = `data-tip="${esc(reviewTip(s))}"`;
+  return `<span class="rv rv-${lv}${r.manual ? " manual" : ""}" ${tipAttr}>${RV_LABEL[lv]}${esc(extra.replace(/ · $/, ""))}</span>`
+    + (r.repeat && lv !== "repetido" ? ` <span class="rv rv-repetido" ${tipAttr}>Repetido</span>` : "");   // el azul no se esconde
+}
+const RV_HINT = { bien: "Se exporta sin avisos", revisar: "Se exporta; conviene mirarlo",
+  repetido: "Casi igual a otro clip; se exporta igual", descartar: "No se exporta al procesar una tanda" };
+function renderReview() {
+  const s = S.settings, o = reviewOf(s);
+  $("#clipReview").innerHTML = reviewChip(s);
+  $("#rvPick").classList.toggle("hidden", !o);
+  if (!o) return;
+  const manual = s.review.manual, kanu = s.review.level || "bien";
+  $("#rvPickBtn").innerHTML = manual ? `<span class="d d-${manual}"></span>A mano ▾` : "Cambiar marca ▾";
+  const item = (v, cls, title, hint) => `<button data-v="${v}" class="${(manual || "") === v ? "on" : ""}">`
+    + `<span class="d ${cls}"></span><span class="t ${v ? "t-" + v : ""}">${title}</span><span class="h">${hint}</span></button>`;
+  $("#rvMenu").innerHTML = item("", "d-kanu", "Marca de Kanu", `Dejar la de Kanu: <span class="t-${kanu}">● ${RV_LABEL[kanu]}</span>`)
+    + `<div class="sep"></div>` + Object.keys(RV_LABEL).map((k) => item(k, "d-" + k, RV_LABEL[k], RV_HINT[k])).join("");
+}
+async function setManualReview(v) {
+  S.settings.review = { ...(S.settings.review || {}), manual: v || null };
+  $("#rvMenu").classList.add("hidden");
+  await saveNow(); renderReview(); renderClipListDebounced();
+  toast(v ? `Marcado a mano como «${RV_LABEL[v]}»` : "Vuelve la marca de Kanu", 2500);
+}
+// detalle flotante para cualquier elemento con data-tip (sigue al mouse y no se sale de la ventana)
+function initTips() {
+  const tip = $("#tip");
+  let on = null;
+  document.addEventListener("mouseover", (e) => {
+    const el = e.target.closest("[data-tip]");
+    if (el === on) return;
+    on = el;
+    if (!el || !el.dataset.tip) { tip.classList.add("hidden"); return; }
+    tip.innerHTML = el.dataset.tip; tip.classList.remove("hidden");
+  });
+  document.addEventListener("mousemove", (e) => {
+    if (!on) return;
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    let x = e.clientX + 14, y = e.clientY + 16;
+    if (x + w > innerWidth - 8) x = e.clientX - w - 14;
+    if (y + h > innerHeight - 8) y = e.clientY - h - 14;
+    tip.style.left = Math.max(8, x) + "px"; tip.style.top = Math.max(8, y) + "px";
+  });
+  document.addEventListener("scroll", () => { on = null; tip.classList.add("hidden"); }, true);
 }
 
 function renderStatus() {
   const st = S.settings.status;
   $("#clipStatus").className = "status st-" + st; $("#clipStatus").textContent = st;
+  renderReview();
   const b = $("#btnApprove"), on = st === "aprobado";
   b.classList.toggle("on", on);
   b.textContent = on ? "✓ Aprobado" : "✓ Aprobar";
@@ -315,7 +397,7 @@ function applyInfo(info, full) {
   if (i >= 0) S.clips[i] = info;
   if (full) { S.settings = structuredClone(info.settings); if (info.name === S.cur) histNote(info.name); }
   else { S.settings.status = info.settings.status; }
-  $("#clipName").textContent = info.name;
+  $("#clipName").textContent = info.name; $("#clipName").title = info.name;
   renderStatus(); renderPanel(); renderTimeline();
   renderClipListDebounced();
 }
@@ -506,8 +588,8 @@ function initStraighten() {
 // La corrección tarda (sobre todo medir la vibración, que recorre el video entero): una tarjeta muestra
 // en qué paso va según el motor, cuánto lleva y, con varios clips, cuánto falta.
 const AUTO_STEPS = { luz: ["Midiendo luz y color", 0.10], ruido: ["Midiendo el ruido", 0.15],
-  vibracion: ["Midiendo la vibración (recorre todo el video)", 0.50], estilo: ["Aplicando tu estilo de color", 0.12],
-  horizonte: ["Enderezando el horizonte", 0.13] };
+  vibracion: ["Midiendo la vibración (recorre todo el video)", 0.45], estilo: ["Aplicando tu estilo de color", 0.12],
+  horizonte: ["Enderezando el horizonte", 0.08], revision: ["Revisando foco, luz y repetidos", 0.10] };
 async function runAuto(names, onClip) {
   const card = $("#autoCard"), keys = Object.keys(AUTO_STEPS), out = [];
   const t0 = Date.now(); let stage = "luz", stageT = Date.now(), cur = 0;
@@ -1200,6 +1282,11 @@ function bind() {
     S.settings.denoise = "off"; markManual(); renderPanel(); refreshLut(); scheduleSave();
   };
   $("#btnApprove").onclick = toggleApprove;
+  initTips();
+  $("#rvPickBtn").onclick = (e) => { e.stopPropagation(); $("#rvMenu").classList.toggle("hidden"); };
+  $("#rvMenu").onclick = (e) => { const b = e.target.closest("button[data-v]"); if (b) setManualReview(b.dataset.v); };
+  document.addEventListener("click", (e) => { if (!e.target.closest("#rvPick")) $("#rvMenu").classList.add("hidden"); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("#rvMenu").classList.add("hidden"); });
   $("#btnCopy").onclick = () => {
     S.clipboard = Object.fromEntries([...COLOR_KEYS, "denoise"].map((k) => [k, S.settings[k]]));
     $("#btnPaste").disabled = false; toast("Ajustes copiados");
@@ -1467,7 +1554,9 @@ function renderBatchState(st) {
     const sm = st.summary || {}, bad = Object.keys(sm.fallidos || st.failed || {});
     const n = sm.listos != null ? sm.listos : st.total;
     setProgress({ title: "¡Tanda lista!", stage: `${n} clip${n === 1 ? "" : "s"} en «${folderName(S.exportDir) || "videos subir"}»`,
-      detail: (bad.length ? `No se pudieron procesar: ${bad.join(", ")}. ` : "")
+      detail: (sm.marcas ? `🟢 ${sm.marcas.bien} bien · 🟡 ${sm.marcas.revisar} revisar · 🔵 ${sm.marcas.repetido} repetidos · 🔴 ${sm.marcas.descartar} no se venden`
+          + (Object.keys(sm.no_se_venden || {}).length ? " (los 🔴 no se exportaron)" : "") + ". " : "")
+        + (bad.length ? `No se pudieron procesar: ${bad.join(", ")}. ` : "")
         + (st.errors ? `${st.errors} archivo${st.errors > 1 ? "s" : ""} con error: revisa la Cola` : bad.length ? "" : "Revísalos en la lista de la izquierda"),
       frac: 1, done: true });
   }

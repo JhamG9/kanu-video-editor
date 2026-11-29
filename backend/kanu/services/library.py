@@ -1,6 +1,8 @@
 """Biblioteca de clips: ajustes por clip, información y corrección automática."""
 import json
 import subprocess
+
+import numpy as np
 import threading
 import time
 from pathlib import Path
@@ -9,6 +11,7 @@ from pathlib import Path
 from kanu import config
 from kanu.core import analysis
 from kanu.core import grade
+from kanu.core import review
 from kanu.core import segments as seg
 from kanu.core import style
 from kanu.infra import ffmpeg as ff
@@ -82,7 +85,7 @@ SEGMENT_DEFAULT = {"enabled": True, "min": 12, "max": 14, "max_slow": 1.2}
 
 def default_settings():
     s = dict(grade.DEFAULTS)
-    s.update({"rotate": 0.0, "denoise": "off", "stabilize": "off", "stab_method": "auto", "cut_stab": [], "sections_auto": False, "trim_in": 0.0, "trim_out": None, "sections": [],
+    s.update({"rotate": 0.0, "denoise": "off", "stabilize": "off", "stab_method": "auto", "cut_stab": [], "sections_auto": False, "review": None, "trim_in": 0.0, "trim_out": None, "sections": [],
               "segment": dict(SEGMENT_DEFAULT), "status": "pendiente", "status_before": None, "auto": None, "batch": None, "spots": []})
     return s
 
@@ -124,7 +127,7 @@ def straighten(name, s=None):
 
 
 # Progreso de las correcciones automáticas en curso: {clip: {"stage", "t0", "stages"}} (lo lee la interfaz)
-AUTO_STAGES = ["luz", "ruido", "vibracion", "estilo", "horizonte"]
+AUTO_STAGES = ["luz", "ruido", "vibracion", "estilo", "horizonte", "revision"]
 AUTO_PROGRESS = {}
 
 
@@ -171,7 +174,77 @@ def _auto(name, p, m, keep_status, step):
     s["auto"] = {"why": why, "stats": stats, "noise": sigma, "noise_level": lvl, "date": time.strftime("%Y-%m-%d %H:%M")}
     if not keep_status or s["status"] == "pendiente":
         s["status"] = "auto"
-    return save(name, s)
+    step("revision")
+    try:
+        review_clip(name, s, p, m)
+    except Exception:  # noqa  (la revisión nunca debe impedir la corrección)
+        pass
+    s = save(name, s)
+    if not _in_batch.get(name):           # en una tanda los repetidos se buscan al final, todos juntos
+        try:
+            update_repeats([n for n in clips() if clip_group(n, load(n))["id"] == clip_group(name, s)["id"]])
+        except Exception:  # noqa
+            pass
+    return load(name)
+
+
+# ---------------------------------------------------------------- revisión para stock
+_in_batch = {}      # clips que está corrigiendo una tanda (los repetidos se buscan al terminar)
+
+
+def sig_path(name):
+    return config.CACHE / "firmas" / (Path(name).stem + ".npz")
+
+
+def review_clip(name, s, p=None, m=None):
+    """Marca del clip para stock (foco, luz, movimiento). Los repetidos se añaden con update_repeats()."""
+    p, m = p or clip_path(name), m or meta(name)
+    d = m["duration"]
+    ti, to = s["trim_in"] or 0.0, min(s["trim_out"] or d, d)
+    focus = review.focus_track(p, ti, to)
+    review.signature(p, m, sig_path(name))
+    when, cam = review.recorded_at(p)
+    cuts = [(c["a"], c["b"]) for c in cut_plan(m, s)]
+    old = s.get("review") or {}
+    why = review.judge(s, m, focus, cuts)
+    s["review"] = {"why": why, "focus": focus, "when": when, "camera": cam, "repeat": old.get("repeat"),
+                   "manual": old.get("manual"), "level": review.level_of(why, old.get("repeat"))}
+    return s
+
+
+def review_level(s):
+    """Marca que vale: la tuya si la cambiaste a mano; si no, la de Kanu."""
+    r = s.get("review") or {}
+    return r.get("manual") or r.get("level") or "bien"
+
+
+def update_repeats(names):
+    """Busca tomas casi iguales entre estos clips y marca en azul todas menos la mejor de cada grupo."""
+    items = {}
+    for n in names:
+        s = load(n)
+        r = s.get("review")
+        if not r or not sig_path(n).exists():
+            continue
+        z = np.load(sig_path(n))
+        items[n] = {"sig": {"e": z["e"], "z": z["z"]}, "when": r.get("when"), "camera": r.get("camera"),
+                    "q": review.quality(s, r.get("focus") or [])}
+    found = {}
+    for g in review.groups(items):
+        for mbr in g["members"]:
+            if mbr != g["best"]:
+                sc, mins = g["links"].get(mbr) or (None, None)
+                found[mbr] = {"of": g["best"], "others": [x for x in g["members"] if x not in (mbr, g["best"])],
+                              "minutes": round(mins, 1) if mins is not None else None, "score": sc and round(sc, 2)}
+    for n in items:
+        s = load(n)
+        r = s["review"]
+        rep_ = found.get(n)
+        if rep_ != r.get("repeat"):
+            r["repeat"] = rep_
+            r["level"] = review.level_of(r.get("why") or [], rep_)
+            save(n, s)
+    return found
 
 
 def auto_motion(p, m, s):

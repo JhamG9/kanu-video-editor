@@ -35,6 +35,9 @@ def get_clip(clip: str):
 
 @router.post("/settings")
 def save_settings(clip: str, settings: dict = Depends(json_body)):
+    old = library.load(clip).get("review")
+    manual = (settings.get("review") or {}).get("manual")
+    settings["review"] = dict(old, manual=manual) if old else ({"manual": manual} if manual else None)
     library.save(clip, settings)
     return library.clip_info(clip)
 

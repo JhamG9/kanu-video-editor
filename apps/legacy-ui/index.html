@@ -21,6 +21,7 @@
     <button id="btnSettings" class="ghost icon" title="Ajustes: mi estilo de color"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </div>
 </header>
+<div id="tip" class="hovertip hidden"></div>
 <div id="resumeBar" class="resume-bar hidden">
   <span id="resumeTxt"></span><div class="spacer"></div>
   <button id="resumeGo" class="primary small">Seguir</button>
@@ -150,10 +151,17 @@
   </section>
 
   <aside class="panel" id="panel">
-    <div class="clip-title"><span id="clipName">—</span><span id="clipStatus" class="status"></span>
+    <div class="clip-title"><span id="clipName">—</span>
       <div class="spacer"></div>
       <button id="btnUndo" class="ghost small icon" title="Deshacer (⌘Z / Ctrl+Z)" disabled><svg class="ic" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
       <button id="btnRedo" class="ghost small icon" title="Rehacer (⇧⌘Z / Ctrl+Y)" disabled><svg class="ic" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
+    </div>
+    <div class="clip-marks"><span id="clipStatus" class="status"></span>
+      <span id="clipReview"></span>
+      <div id="rvPick" class="rv-pick hidden">
+        <button id="rvPickBtn" class="rv-pick-btn" title="Cambiar la marca de este clip a mano"></button>
+        <div id="rvMenu" class="rv-menu hidden" role="menu"></div>
+      </div>
     </div>
     <div class="row-btns">
       <button id="btnAuto" class="accent">✦ Auto</button>

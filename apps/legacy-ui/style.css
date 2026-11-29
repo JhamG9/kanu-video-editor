@@ -27,7 +27,7 @@ header { height: 50px; display: flex; align-items: center; padding: 0 16px; bord
 .badge { background: var(--acc); color: #111; border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 700; margin-left: 4px; }
 
 main { display: grid; grid-template-columns: 252px 1fr 300px; height: calc(100% - 50px); }
-body { min-width: 1150px; }
+body { min-width: 900px; }   /* debajo de esto el visor queda muy chico */
 
 /* Lista de clips */
 .clips { overflow-y: auto; border-right: 1px solid var(--line); background: var(--bg2); padding: 8px; }
@@ -541,3 +541,48 @@ img, canvas, svg { -webkit-user-drag: none; }
 .space-line.bad { background: rgba(224,108,108,.16); }
 .space-line .warn { color: var(--bad); }
 .job.pausado .jt span:last-child, .job.esperando .jt span:last-child { color: #e8b45a; }
+
+/* revisión para stock: marca por clip con detalle al pasar el mouse */
+.rv { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 600; padding: 1px 7px 1px 5px;
+  border-radius: 8px; cursor: help; text-transform: uppercase; letter-spacing: .4px; white-space: nowrap; }
+.rv::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.rv-bien { background: rgba(110,190,120,.15); color: #7fcf8c; }
+.rv-revisar { background: rgba(232,180,90,.16); color: #e8b45a; }
+.rv-repetido { background: rgba(110,150,235,.17); color: #8fb0ff; }
+.rv-descartar { background: rgba(224,108,108,.17); color: #ec8585; }
+.rv.manual { box-shadow: inset 0 0 0 1px currentColor; }
+.clip-title { margin-bottom: 4px; min-width: 0; }
+#clipName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clip-marks { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; min-width: 0; }
+.clip-marks #clipReview { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+/* menú propio para cambiar la marca: el de macOS no deja poner colores */
+.rv-pick { position: relative; margin-left: auto; }
+.rv-pick.hidden { display: none; }
+.rv-pick-btn { font-size: 11px; padding: 3px 8px; border-radius: 6px; color: var(--tx2); display: inline-flex; align-items: center; gap: 5px; }
+.rv-pick-btn .d, .rv-menu .d { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.rv-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; width: 230px; padding: 5px;
+  background: #1d2026; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,.5); }
+.rv-menu.hidden { display: none; }
+.rv-menu button { display: grid; grid-template-columns: 14px 1fr; gap: 2px 8px; align-items: center; width: 100%;
+  text-align: left; background: transparent; border: 0; border-radius: 7px; padding: 6px 8px; }
+.rv-menu button:hover { background: var(--bg3); }
+.rv-menu button.on { background: #22262e; }
+.rv-menu .t { font-size: 12.5px; font-weight: 600; }
+.rv-menu .h { grid-column: 2; font-size: 11px; color: var(--tx2); }
+.rv-menu .sep { height: 1px; background: var(--line); margin: 4px 2px; }
+.d-bien { background: #7fcf8c; } .d-revisar { background: #e8b45a; } .d-repetido { background: #8fb0ff; } .d-descartar { background: #ec8585; }
+.d-kanu { background: transparent; box-shadow: inset 0 0 0 1.5px var(--tx2); }
+.t-bien { color: #7fcf8c; } .t-revisar { color: #e8b45a; } .t-repetido { color: #8fb0ff; } .t-descartar { color: #ec8585; }
+.hovertip { position: fixed; z-index: 50; max-width: 340px; background: #1d2026; border: 1px solid var(--line); border-radius: 9px;
+  padding: 10px 12px; font-size: 12px; line-height: 1.45; color: var(--tx); box-shadow: 0 10px 30px rgba(0,0,0,.5); pointer-events: none; }
+.hovertip.hidden { display: none; }
+.hovertip h4 { margin: 0 0 6px; font-size: 12.5px; }
+.hovertip ul { margin: 0; padding-left: 16px; }
+.hovertip li { margin: 3px 0; }
+.hovertip li b { font-weight: 600; }
+.hovertip .dim { color: var(--tx2); margin-top: 6px; }
+.hovertip .lv-revisar { color: #e8b45a; } .hovertip .lv-descartar { color: #ec8585; } .hovertip .lv-repetido { color: #8fb0ff; } .hovertip .lv-bien { color: #7fcf8c; }
+.rv-row { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 2px; }
+/* ventanas angostas: las barras del visor bajan a otra línea en vez de cortarse o dar scroll horizontal */
+.toolbar { flex-wrap: wrap; row-gap: 6px; }
+.toolbar .seg { flex-shrink: 0; }
