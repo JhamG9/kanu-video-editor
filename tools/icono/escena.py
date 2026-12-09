@@ -2,7 +2,7 @@
 con montañas y palmas de cera de fondo. Misma técnica de grabado a plumilla que el icono.
 
 Solo usa numpy y ffmpeg. Lienzo vertical de 1024 × 1184 (el panel derecho del splash).
-    python3 tools/icono/escena.py               -> apps/legacy-ui/splash.png (variante D: páramo, la elegida)
+    python3 tools/icono/escena.py               -> apps/ui/public/splash.png (variante D: páramo, la elegida)
     python3 tools/icono/escena.py todas CARPETA -> CARPETA/opcion_A.png, _B, _C (para elegir)
 """
 import subprocess
@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from tucan_cuerpo import render as render_tucan  # noqa: E402
 
-OUT = HERE.parents[1] / "apps" / "legacy-ui" / "splash.png"
+OUT = HERE.parents[1] / "apps" / "ui" / "public" / "splash.png"
 FFMPEG = "/opt/homebrew/bin/ffmpeg"
 SW, SH, K = 1024, 1184, 2
 Y, X = np.mgrid[0:SH * K, 0:SW * K].astype(np.float32) / K

@@ -8,6 +8,7 @@ from pathlib import Path
 from kanu import config
 from kanu.services import export
 from kanu.services import library
+from kanu.infra import archivos
 
 
 # ------------------------------------------------------------------ tandas (subir videos + indicaciones)
@@ -213,9 +214,7 @@ def _save_progress(tid, **kw):
     except (OSError, ValueError):
         return
     d.setdefault("progreso", {}).update(kw)
-    tmp = f.with_name(f.name + ".tmp")
-    tmp.write_text(json.dumps(d, indent=2, ensure_ascii=False))
-    tmp.replace(f)
+    archivos.write_json(f, d, indent=2, ensure_ascii=False)
 
 
 def register_batch(names, options, note, title):
@@ -226,7 +225,7 @@ def register_batch(names, options, note, title):
     info = {"id": tid, "title": title or f"Subida del {library.fecha(hoy)}", "date": hoy, "clips": names,
             "options": {k: bool(options.get(k)) for k in BATCH_OPTIONS},
             "min": options.get("min"), "max": options.get("max"), "nota": note or ""}
-    (config.TANDAS / f"{tid}.json").write_text(json.dumps(info, indent=2, ensure_ascii=False))
+    archivos.write_json(config.TANDAS / f"{tid}.json", info, indent=2, ensure_ascii=False)
     batch = dict(info["options"], min=info["min"], max=info["max"], nota=info["nota"], tanda=tid)
     for n in names:
         s = library.load(n)

@@ -12,7 +12,7 @@ from kanu.core import style
 from .routes import batches, clips, export, home, media, spots, system
 from .routes import style as style_routes
 
-UI = config.ROOT / "apps" / "legacy-ui"
+UI = config.UI
 
 
 def create_app() -> FastAPI:
@@ -47,9 +47,11 @@ def create_app() -> FastAPI:
         def index():
             # la versión de app.js y style.css es la fecha del archivo: tras actualizar Kanu la ventana
             # no se queda con la interfaz vieja guardada
+            # (la interfaz nueva ya trae nombres con huella: app-3f9c1a.js)
             html = (UI / "index.html").read_text()
             for fn in ("app.js", "style.css"):
-                html = re.sub(rf"/static/{re.escape(fn)}\?v=\w+", f"/static/{fn}?v={int((UI / fn).stat().st_mtime)}", html)
+                if (UI / fn).exists():
+                    html = re.sub(rf"/static/{re.escape(fn)}\?v=\w+", f"/static/{fn}?v={int((UI / fn).stat().st_mtime)}", html)
             return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
     style.load_lut()

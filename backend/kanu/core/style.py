@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 from kanu import config as cfg
 from kanu.core import grade
+from kanu.infra import archivos
 from kanu.infra import ffmpeg as ff
 from kanu.services import library
 
@@ -71,7 +72,7 @@ def set_config(**kw):
     DIR.mkdir(exist_ok=True)
     c = config()
     c.update({k: bool(v) for k, v in kw.items() if k in ("enabled", "lut", "kanu")})
-    CONFIG.write_text(json.dumps(c))
+    archivos.write_json(CONFIG, c)
     load_lut()
     return c
 
@@ -108,7 +109,7 @@ def delete(name=None):
     m = load_model()
     if m:
         m["pairs"] = [p for p in m.get("pairs", []) if p["name"] != name]
-        MODEL.write_text(json.dumps(m, indent=1, ensure_ascii=False))
+        archivos.write_json(MODEL, m, indent=1, ensure_ascii=False)
 
 
 # ------------------------------------------------------------------ medir
@@ -327,8 +328,8 @@ def _learn(ps):
             except Exception as ex:  # noqa
                 out.append({"name": p["name"], "error": str(ex)[-200:]})
         DIR.mkdir(exist_ok=True)
-        MODEL.write_text(json.dumps({"date": time.strftime("%Y-%m-%d %H:%M"), "pairs": out}, indent=1,
-                                    ensure_ascii=False))
+        archivos.write_json(MODEL, {"date": time.strftime("%Y-%m-%d %H:%M"), "pairs": out}, indent=1,
+                            ensure_ascii=False)
         STATE.update(done=len(ps), stage="listo")
     except Exception as ex:  # noqa
         STATE.update(error=str(ex)[-300:], stage="error")

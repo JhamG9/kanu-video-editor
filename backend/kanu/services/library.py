@@ -18,6 +18,7 @@ from kanu.infra import ffmpeg as ff
 from kanu.infra import gyroflow
 from kanu.services import batches
 from kanu.services import previews
+from kanu.infra import archivos
 
 
 def clips():
@@ -39,7 +40,7 @@ def meta(name):
         key = f"{name}:{p.stat().st_size}:v2"
         if key not in data:
             data[key] = ff.probe(p)
-            f.write_text(json.dumps(data, indent=1))
+            archivos.write_json(f, data, indent=1)
         return data[key]
 
 
@@ -58,7 +59,7 @@ def recorded(name):
                                   "-of", "csv=p=0", str(p)], capture_output=True, text=True).stdout.strip()
             data[key] = out[:10] if len(out) >= 10 and out[:4].isdigit() else time.strftime(
                 "%Y-%m-%d", time.localtime(p.stat().st_mtime))
-            f.write_text(json.dumps(data, indent=1))
+            archivos.write_json(f, data, indent=1)
         return data[key]
 
 
@@ -106,7 +107,7 @@ def load(name):
 def save(name, s):
     clean = default_settings()
     clean.update({k: v for k, v in s.items() if k in clean})
-    (config.AJUSTES / (Path(name).stem + ".json")).write_text(json.dumps(clean, indent=2, ensure_ascii=False))
+    archivos.write_json(config.AJUSTES / (Path(name).stem + ".json"), clean, indent=2, ensure_ascii=False)
     return clean
 
 

@@ -21,6 +21,7 @@ from kanu.infra import gyroflow
 from kanu.services import disk
 from kanu.services import library
 from kanu.services import previews
+from kanu.infra import archivos
 
 ACTIVE = ("en cola", "procesando", "estabilizando", "esperando espacio")   # trabajando o por trabajar
 PENDING = ACTIVE + ("pausado",)                                            # aún no terminado
@@ -68,9 +69,7 @@ class Exporter:
             return
         try:
             self.store.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.store.with_name(self.store.name + ".tmp")
-            tmp.write_text(json.dumps(self.jobs, ensure_ascii=False))
-            tmp.replace(self.store)
+            archivos.write_json(self.store, self.jobs, ensure_ascii=False)
         except OSError:
             pass
         awake.set_busy("export", any(j["status"] in ACTIVE for j in self.jobs))

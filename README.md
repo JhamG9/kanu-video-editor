@@ -67,14 +67,20 @@ Si algo falla al arrancar, el detalle queda en `~/Library/Logs/Kanu.log`.
 
 ### Desde el código (para desarrollar)
 
-Requisitos: [Homebrew](https://brew.sh), Python 3.11 o más nuevo, ffmpeg y Gyroflow.
+Requisitos: [Homebrew](https://brew.sh), Python 3.11 o más nuevo, Node.js 20 o más nuevo, ffmpeg y Gyroflow.
 
 ```bash
-brew install python ffmpeg
+brew install python node ffmpeg
 ```
 
 ```bash
 git clone https://github.com/JhamG9/kanu-video-editor.git Kanu
+```
+
+Compila la interfaz una vez (y cada vez que la cambies):
+
+```bash
+cd Kanu/apps/ui && npm install && npm run build
 ```
 
 Abre **Kanu.app** desde la carpeta `Kanu`. La primera vez tarda uno o dos minutos: crea el entorno de Python
@@ -96,7 +102,8 @@ de 100 MB, así que no va al repositorio: súbelo como archivo de una *Release* 
 ## Cómo está hecho
 
 Kanu.app es una ventana nativa (Swift + WebKit) que arranca un motor local en Python (FastAPI) y muestra
-el editor web en `http://localhost:8765`. Al cerrar la ventana se apaga el motor.
+el editor en `http://localhost:8765`. El editor está hecho en React + TypeScript (Vite) por componentes;
+el motor sirve la versión compilada (`apps/ui/dist`). Al cerrar la ventana se apaga el motor.
 
 ```
 Kanu.app/           la app para abrir (ventana nativa compilada desde tools/app/)
@@ -108,7 +115,15 @@ backend/            motor en Python (FastAPI)
   kanu/api/         FastAPI: app + routes por dominio
   kanu/cli.py       uso desde terminal (python -m kanu.cli stock)
   tests/            pytest (usan una carpeta de datos temporal)
-apps/legacy-ui/     interfaz (HTML + JS), servida por el backend
+apps/ui/            interfaz: React + TypeScript + Vite
+  src/components/   piezas de la pantalla: Header, Home, ClipList, Viewer, Panel, Review, Spots, Modals…
+  src/store.ts      estado de la interfaz (Zustand)
+  src/editor.ts     lógica del editor: ajustes, deshacer, color, enderezar, manchas, cortes, estabilización
+  src/player.ts     reproducción y fotogramas · src/batch.ts subir tandas · src/general.ts inicio, cola, ajustes
+  src/gl/           visor WebGL (aplica la LUT de color en vivo)
+  src/lib/          llamadas al motor, formatos y textos fijos
+  e2e/              pruebas de punta a punta (Playwright) contra un motor con videos de prueba
+apps/legacy-ui/     interfaz anterior (HTML + JS); queda solo como referencia para las pruebas
 tools/app/          código de Kanu.app (Swift), build.sh y empaquetar.sh (instalador .dmg)
 tools/icono/        generador del icono (tucán)
 ```
@@ -123,10 +138,27 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/ruff check kanu           # linter
 ```
 
+Interfaz:
+
+```bash
+cd apps/ui
+npm run dev          # http://localhost:5173 con recarga al guardar (el motor debe estar en el 8765)
+npm run build        # compila a apps/ui/dist, que es lo que sirve el motor y lo que va en el instalador
+npm test             # pruebas unitarias (Vitest)
+npm run e2e          # pruebas de punta a punta (Playwright, usa Google Chrome)
+```
+
+Las pruebas de punta a punta corren las mismas comprobaciones contra la interfaz anterior (`legacy`) y la
+nueva (`react`), y además comparan capturas de las dos píxel a píxel (`e2e/visual.spec.ts`): si todo pasa,
+se comportan y se ven igual. Cada una arranca su propio motor con videos de prueba generados con ffmpeg, así
+que no tocan tus videos. `KANU_E2E=react npm run e2e` corre solo la nueva. `KANU_UI=<carpeta>` hace que el
+motor sirva otra carpeta de interfaz.
+
 Si cambias `tools/app/Kanu.swift`, recompila la app con `tools/app/build.sh` (hace falta Xcode o sus
 Command Line Tools).
 
-Próximas fases: `apps/ui` (React + TypeScript + Vite) y `apps/desktop` (Electron, arranca el backend).
+Para llevar Kanu a Windows o Linux en el futuro, la idea es [Tauri](https://tauri.app): la misma interfaz y el
+mismo motor dentro de una ventana nativa de cada sistema.
 
 ## Contribuir
 

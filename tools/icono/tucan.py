@@ -10,7 +10,7 @@ import numpy as np
 
 N = 2048                      # se dibuja al doble y se reduce (antialias)
 K = N / 1024                  # las coordenadas están en espacio 1024
-OUT = Path(__file__).resolve().parents[2] / "apps" / "legacy-ui" / "icon.png"
+OUT = Path(__file__).resolve().parents[2] / "apps" / "ui" / "public" / "icon.png"
 FFMPEG = "/opt/homebrew/bin/ffmpeg"
 
 SHIFT = 140                   # el dibujo se hace en un lienzo más ancho y se corre a la izquierda

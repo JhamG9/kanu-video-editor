@@ -74,8 +74,10 @@ func serverUp() -> Bool {
 // Pantalla de carga: panel negro con el nombre y los créditos, y el tucán a sangre a la derecha.
 func splashHTML() -> String {
     let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-    let iconFile = kanuDir.appendingPathComponent("apps/legacy-ui/splash.png")
-    let icon = (try? Data(contentsOf: iconFile)).map { "data:image/png;base64," + $0.base64EncodedString() } ?? ""
+    // la interfaz compilada (en la app) o su carpeta de imágenes (al correr desde el código)
+    let icon = ["apps/ui/dist/splash.png", "apps/ui/public/splash.png"]
+        .lazy.compactMap { try? Data(contentsOf: kanuDir.appendingPathComponent($0)) }.first
+        .map { "data:image/png;base64," + $0.base64EncodedString() } ?? ""
     return """
     <!doctype html><html><head><meta charset="utf-8"><style>
     *{box-sizing:border-box} html,body{margin:0;height:100%;overflow:hidden;-webkit-user-select:none;cursor:default}

@@ -61,7 +61,10 @@ find "$RES/python" -type d \( -name "test" -o -name "tests" -o -name "idlelib" -
 # 4. Motor e interfaz
 rsync -a --exclude "__pycache__" backend/kanu "$RES/kanu/backend/"
 cp backend/pyproject.toml "$RES/kanu/backend/"
-rsync -a apps/legacy-ui "$RES/kanu/apps/"
+# la interfaz (React + TypeScript) se compila y solo se lleva lo compilado
+( cd apps/ui && { [ -d node_modules ] || npm ci --no-audit --no-fund; } && npm run build )
+mkdir -p "$RES/kanu/apps/ui"
+rsync -a --delete apps/ui/dist "$RES/kanu/apps/ui/"
 
 # 5. ffmpeg / ffprobe
 for t in ffmpeg ffprobe; do unzip -oq "$DL/ffmpeg/$t.zip" -d "$RES/bin"; done

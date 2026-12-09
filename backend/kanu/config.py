@@ -24,6 +24,12 @@ PREFS = DATA / "preferencias.json"  # preferencias del usuario (p. ej. la carpet
 
 VIDEO_EXT = {".mp4", ".mov", ".mxf", ".m4v"}
 
+# Interfaz que sirve el motor: la de React compilada (apps/ui/dist); KANU_UI elige otra carpeta
+# (las pruebas la usan para comparar con la interfaz anterior, apps/legacy-ui).
+UI = Path(os.environ["KANU_UI"]).expanduser() if os.environ.get("KANU_UI") else (
+    ROOT / "apps" / "ui" / "dist" if (ROOT / "apps" / "ui" / "dist" / "index.html").exists()
+    else ROOT / "apps" / "legacy-ui")
+
 
 def _bin(env, name, fallback):
     return os.environ.get(env) or shutil.which(name) or fallback
@@ -63,7 +69,8 @@ def set_pref(key, value):
         p.pop(key, None)
     else:
         p[key] = value
-    PREFS.write_text(json.dumps(p, ensure_ascii=False, indent=2), encoding="utf-8")
+    from kanu.infra import archivos          # aquí dentro: config se importa antes que todo lo demás
+    archivos.write_json(PREFS, p, ensure_ascii=False, indent=2)
 
 
 def subir_dir():
