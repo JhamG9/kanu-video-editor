@@ -77,14 +77,10 @@ brew install python node ffmpeg
 git clone https://github.com/JhamG9/kanu-video-editor.git Kanu
 ```
 
-Compila la interfaz una vez (y cada vez que la cambies):
 
-```bash
-cd Kanu/apps/ui && npm install && npm run build
-```
-
-Abre **Kanu.app** desde la carpeta `Kanu`. La primera vez tarda uno o dos minutos: crea el entorno de Python
-e instala lo necesario. En este modo Kanu.app tiene que quedarse dentro del repositorio, y los videos y todo
+Abre **Kanu.app** desde la carpeta `Kanu`. La primera vez tarda uno o dos minutos: crea el entorno de Python,
+instala lo necesario y arma la pantalla del editor (la pantalla de carga va diciendo qué está haciendo). Las
+siguientes veces abre directo. Si cambias la interfaz, recompílala con `npm run build` en `apps/ui`. En este modo Kanu.app tiene que quedarse dentro del repositorio, y los videos y todo
 lo que genera Kanu (`Videos/`, `videos subir/`, `Exportados/`, `ajustes/`, `estilo/`, `tandas/`, `.cache/`)
 se guardan en la propia carpeta, sin ir al repositorio.
 

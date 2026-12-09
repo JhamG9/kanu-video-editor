@@ -2,7 +2,8 @@
 // Dos modos:
 //  - Instalada (desde el .dmg): trae Python, ffmpeg y el motor dentro de Contents/Resources;
 //    los videos y ajustes van a ~/Movies/Kanu.
-//  - Desarrollo (en la raíz del repositorio): la primera vez crea backend/.venv y usa el repo como datos.
+//  - Desarrollo (en la raíz del repositorio): la primera vez crea backend/.venv, compila la interfaz
+//    (apps/ui/dist) si no está y usa el repo como datos.
 // Arranca el motor si no está corriendo y lo apaga al cerrar si lo arrancó ella.
 // Compilar: tools/app/build.sh · Instalador: tools/app/empaquetar.sh
 import Cocoa
@@ -38,11 +39,16 @@ func logHandle() -> FileHandle? {
 }
 
 @discardableResult
-func run(_ exe: String, _ args: [String], cwd: URL? = nil) -> Int32 {
+func run(_ exe: String, _ args: [String], cwd: URL? = nil, path: String? = nil) -> Int32 {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: exe)
     p.arguments = args
     if let cwd { p.currentDirectoryURL = cwd }
+    if let path {                                   // npm necesita encontrar node en el PATH
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = path + ":" + (env["PATH"] ?? "/usr/bin:/bin")
+        p.environment = env
+    }
     let h = logHandle(); p.standardOutput = h; p.standardError = h
     do { try p.run() } catch { return -1 }
     p.waitUntilExit()
@@ -59,7 +65,10 @@ func findPython() -> String? {
     }
     return nil
 }
-
+// npm de Homebrew o del instalador de Node (tampoco está en el PATH al abrir desde el Finder).
+func findNpm() -> String? {
+    ["/opt/homebrew/bin/npm", "/usr/local/bin/npm"].first { fm.isExecutableFile(atPath: $0) }
+}
 
 func serverUp() -> Bool {
     var req = URLRequest(url: url, timeoutInterval: 0.5)
@@ -149,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             usleep(350_000)
             if !serverUp() {
                 if let err = self.prepare() { DispatchQueue.main.async { self.fail(err) }; return }
+                self.prepareUI()                       // antes del motor: el motor elige la pantalla al arrancar
                 self.startServer()
             }
             for _ in 0..<120 { if serverUp() { break }; usleep(250_000) }
@@ -265,6 +275,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             return "No se pudieron instalar las dependencias (¿hay internet?)."
         }
         return nil
+    }
+
+    // Primera vez desde el código: la pantalla del editor (React) se compila a apps/ui/dist.
+    // Si ya está compilada no se hace nada. Si no se puede, Kanu abre igual con la pantalla anterior.
+    func prepareUI() {
+        let ui = kanuDir.appendingPathComponent("apps/ui")
+        guard !installed, fm.fileExists(atPath: ui.appendingPathComponent("package.json").path),
+              !fm.fileExists(atPath: ui.appendingPathComponent("dist/index.html").path) else { return }
+        guard let npm = findNpm() else {
+            log("Falta Node.js (brew install node): se abre la pantalla anterior.")
+            status("Abriendo con la pantalla anterior")
+            return
+        }
+        let bin = (npm as NSString).deletingLastPathComponent
+        status("Preparando la pantalla de Kanu por primera vez")
+        if !fm.fileExists(atPath: ui.appendingPathComponent("node_modules").path) {
+            status("Descargando lo que necesita la pantalla (1–2 min)")
+            if run(npm, ["ci", "--no-audit", "--no-fund"], cwd: ui, path: bin) != 0 {
+                try? fm.removeItem(at: ui.appendingPathComponent("node_modules"))
+                log("No se pudo instalar la interfaz (¿hay internet?): se abre la pantalla anterior.")
+                status("Abriendo con la pantalla anterior")
+                return
+            }
+        }
+        status("Armando la pantalla de Kanu")
+        if run(npm, ["run", "build"], cwd: ui, path: bin) != 0 {
+            try? fm.removeItem(at: ui.appendingPathComponent("dist"))      // nada a medias
+            log("No se pudo compilar la interfaz: se abre la pantalla anterior.")
+            status("Abriendo con la pantalla anterior")
+        }
+    }
+
+    func log(_ text: String) {
+        logHandle()?.write(("Kanu.app: " + text + "\n").data(using: .utf8)!)
     }
 
     func startServer() {
